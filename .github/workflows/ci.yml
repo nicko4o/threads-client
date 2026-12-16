@@ -47,8 +47,16 @@ jobs:
       - name: Run Vulture Dead Code Check
         run: uv run vulture threads_client tests
 
+      - name: Run Dependency CVE Audit
+        run: uv run --with pip-audit pip-audit
+
       - name: Dry-run Package Build
         run: uv build
+
+      - name: Verify Core SDK Without CLI Extra
+        run: |
+          uv sync --locked --no-dev
+          uv run --no-sync python -c "import threads_client; assert threads_client.__version__"
 
   test:
     needs: lint

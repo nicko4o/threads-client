@@ -1,17 +1,26 @@
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 
 from threads_client.config import (
+    ERROR_CODE_OAUTH_INVALID,
     ERROR_SUBCODE_CAROUSEL_CHILD_NOT_READY,
     ERROR_SUBCODE_MEDIA_NOT_READY,
+    HTTP_STATUS_SERVER_ERROR,
+    HTTP_STATUS_TOO_MANY_REQUESTS,
+    HTTP_STATUS_UNAUTHORIZED,
     MAX_ERROR_MESSAGE_LENGTH,
     RATE_LIMIT_CODES,
     TRANSIENT_ERROR_CODES,
     TRANSIENT_MEDIA_SUBCODES,
 )
+from threads_client.redaction import mask_text
 
 
 class ThreadsError(Exception):
@@ -37,6 +46,7 @@ class ThreadsAPIError(ThreadsError):
         subcode: int | None = None,
         error_type: str | None = None,
         is_transient: bool = False,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -45,6 +55,7 @@ class ThreadsAPIError(ThreadsError):
         self.subcode = subcode
         self.error_type = error_type
         self.is_transient = is_transient
+        self.retry_after = retry_after
 
     @property
     def is_media_not_ready(self) -> bool:
@@ -59,22 +70,27 @@ class ThreadsAPIError(ThreadsError):
         return self.subcode is not None and self.subcode in TRANSIENT_MEDIA_SUBCODES
 
     @classmethod
-    def from_http_error(cls, error: httpx.HTTPStatusError) -> ThreadsAPIError:
+    def from_http_error(
+        cls,
+        error: httpx.HTTPStatusError,
+        *,
+        extra_secrets: Sequence[str] = (),
+    ) -> ThreadsAPIError:
         resp = error.response
         if resp is None:
-            return cls(message=str(error))
+            return cls(message=mask_text(str(error), extra_secrets))
 
         status_code = resp.status_code
         err_dict = _extract_error_dict(resp)
-        message = str(err_dict.get("message") or resp.text or f"HTTP error {status_code}")
+        raw_message = str(err_dict.get("message") or resp.text or f"HTTP error {status_code}")
+        message = mask_text(raw_message, extra_secrets)
         if len(message) > MAX_ERROR_MESSAGE_LENGTH:
             message = f"{message[:MAX_ERROR_MESSAGE_LENGTH]}..."
 
-        raw_code = err_dict.get("code")
-        code = int(raw_code) if isinstance(raw_code, (int, str)) and str(raw_code).isdigit() else None
-        raw_subcode = err_dict.get("error_subcode")
-        subcode = int(raw_subcode) if isinstance(raw_subcode, (int, str)) and str(raw_subcode).isdigit() else None
+        code = _parse_int_field(err_dict.get("code"))
+        subcode = _parse_int_field(err_dict.get("error_subcode"))
         error_type = str(err_dict["type"]) if "type" in err_dict else None
+        retry_after = _parse_retry_after(resp.headers)
 
         is_transient = _is_transient_error(status_code, code, subcode, err_dict)
         error_cls, forced_transient = _resolve_error_class(status_code, code, subcode)
@@ -88,6 +104,7 @@ class ThreadsAPIError(ThreadsError):
             subcode=subcode,
             error_type=error_type,
             is_transient=is_transient,
+            retry_after=retry_after,
         )
 
 
@@ -103,6 +120,38 @@ class ThreadsMediaProcessingError(ThreadsAPIError):
     """Raised when container processing fails or media format is unsupported."""
 
 
+def _parse_int_field(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_retry_after(headers: httpx.Headers) -> float | None:
+    raw = headers.get("retry-after")
+    if not raw:
+        return None
+    stripped = raw.strip()
+    try:
+        seconds = float(stripped)
+        return max(0.0, seconds) if math.isfinite(seconds) else None
+    except ValueError:
+        pass
+    try:
+        target_dt = parsedate_to_datetime(stripped)
+        if target_dt.tzinfo is None:
+            target_dt = target_dt.replace(tzinfo=UTC)
+        return max(0.0, (target_dt - datetime.now(UTC)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
 def _resolve_error_class(
     status_code: int,
     code: int | None,
@@ -110,9 +159,9 @@ def _resolve_error_class(
 ) -> tuple[type[ThreadsAPIError], bool | None]:
     if subcode is not None and subcode in TRANSIENT_MEDIA_SUBCODES:
         return ThreadsMediaProcessingError, True
-    if status_code == 401 or code == 190:
+    if status_code == HTTP_STATUS_UNAUTHORIZED or code == ERROR_CODE_OAUTH_INVALID:
         return ThreadsAuthenticationError, None
-    if status_code == 429 or (code is not None and code in RATE_LIMIT_CODES):
+    if status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (code is not None and code in RATE_LIMIT_CODES):
         return ThreadsRateLimitError, True
     return ThreadsAPIError, None
 
@@ -136,7 +185,7 @@ def _is_transient_error(
     subcode: int | None,
     err_dict: dict[str, object],
 ) -> bool:
-    if status_code in (429, 500, 502, 503, 504) or status_code >= 500:
+    if status_code == HTTP_STATUS_TOO_MANY_REQUESTS or status_code >= HTTP_STATUS_SERVER_ERROR:
         return True
     if subcode is not None and subcode in TRANSIENT_MEDIA_SUBCODES:
         return True

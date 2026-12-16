@@ -1,49 +1,27 @@
 from __future__ import annotations
 
-import httpx
 import pytest
-import pytest_mock
 import respx
 
 from threads_client import ThreadsClient
-from threads_client.models import CarouselMediaItem
+from threads_client.models import TokenInfo
 
 
-@respx.mock
-async def test_client_convenience_post_methods(
-    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
-) -> None:
-    mocker.patch("asyncio.sleep")
-    respx.post(f"{base_url}/{user_id}/threads").respond(200, json={"id": "cnt_conv_1"})
-    respx.get(f"{base_url}/cnt_conv_1").respond(200, json={"status": "FINISHED"})
-    respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "post_conv_100"})
-
-    client = ThreadsClient(user_id=user_id, access_token=access_token)
-    try:
-        # Test backward-compatible convenience method .post()
-        post_id = await client.post("Convenience post", topic_tag="Baseball")
-        assert post_id == "post_conv_100"
-    finally:
-        await client.close()
+def test_client_removed_legacy_aliases() -> None:
+    client = ThreadsClient(user_id="123", access_token="SECRET_TOKEN_XYZ")
+    assert not hasattr(client, "post")
+    assert not hasattr(client, "post_carousel")
+    assert not hasattr(client, "delete_post")
 
 
-@respx.mock
-async def test_client_convenience_carousel_method(
-    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
-) -> None:
-    mocker.patch("asyncio.sleep")
-    respx.post(f"{base_url}/{user_id}/threads").side_effect = [
-        httpx.Response(200, json={"id": "cnt_conv_item_1"}),
-        httpx.Response(200, json={"id": "cnt_conv_parent"}),
-    ]
-    respx.get(f"{base_url}/cnt_conv_item_1").respond(200, json={"status": "FINISHED"})
-    respx.get(f"{base_url}/cnt_conv_parent").respond(200, json={"status": "FINISHED"})
-    respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "post_conv_carousel_200"})
+def test_secret_repr_redaction() -> None:
+    secret = "SUPER_SECRET_ACCESS_TOKEN_999"
+    client = ThreadsClient(user_id="123", access_token=secret)
+    assert secret not in repr(client._context)
 
-    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
-        items = [CarouselMediaItem(media_type="IMAGE", url="https://example.com/single.jpg")]
-        post_id = await client.post_carousel("Carousel convenience", items=items)
-        assert post_id == "post_conv_carousel_200"
+    info = TokenInfo(access_token=secret, expires_in=3600)
+    assert secret not in repr(info)
+    assert info.access_token == secret
 
 
 @respx.mock
@@ -74,11 +52,9 @@ async def test_client_token_dynamic_mutation_ssot(base_url: str) -> None:
 
     async with ThreadsClient() as client:
         assert client.access_token is None
-        # Dynamically set access_token on client
         client.access_token = "DYNAMIC_TOKEN_123"
         assert client.posts._require_access_token() == "DYNAMIC_TOKEN_123"
 
-        # Dynamically change user_id
         client.user_id = "me"
         assert client.posts._user_id == "me"
 
@@ -89,4 +65,4 @@ async def test_client_token_dynamic_mutation_ssot(base_url: str) -> None:
 def test_package_version() -> None:
     import threads_client
 
-    assert threads_client.__version__ == "0.2.1"
+    assert threads_client.__version__ == "0.3.0"

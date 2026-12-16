@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from threads_client.client import PostsResource, ThreadsClient, TokensResource
+from importlib.metadata import PackageNotFoundError, version
+
+from threads_client.client import ThreadsClient
 from threads_client.exceptions import (
     ThreadsAPIError,
     ThreadsAuthenticationError,
@@ -20,8 +22,12 @@ from threads_client.models import (
     ThreadsPostPage,
     TokenInfo,
 )
+from threads_client.resources import PostsResource, TokensResource
 
-__version__ = "0.2.1"
+try:
+    __version__ = version("threads-client")
+except PackageNotFoundError:
+    __version__ = "0.0.0"
 
 __all__ = [
     "CarouselMediaItem",

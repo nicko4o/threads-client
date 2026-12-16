@@ -24,10 +24,18 @@ Production-grade, async-first Python SDK for the Meta Threads Graph API. Built f
 pip install threads-client
 ```
 
+For the optional `threads-client` CLI (`token refresh` / `token exchange`):
+
+```bash
+pip install "threads-client[cli]"
+```
+
 Or using `uv`:
 
 ```bash
 uv add threads-client
+# With CLI support:
+uv add "threads-client[cli]"
 ```
 
 ## Quickstart
@@ -38,6 +46,7 @@ uv add threads-client
 import asyncio
 from threads_client import ThreadsClient
 from threads_client.models import CarouselMediaItem
+
 
 async def main() -> None:
     async with ThreadsClient(user_id="YOUR_USER_ID", access_token="YOUR_ACCESS_TOKEN") as client:
@@ -56,7 +65,7 @@ async def main() -> None:
         )
         print(f"Published image post ID: {image_result.post_id}")
 
-        # 3. Multi-Media Carousel Post
+        # 3. Multi-Media Carousel Post (2-20 items)
         carousel_result = await client.posts.create_carousel(
             text="Game Highlights",
             items=[
@@ -67,20 +76,11 @@ async def main() -> None:
         )
         print(f"Published carousel ID: {carousel_result.post_id}")
 
+
 asyncio.run(main())
 ```
 
-### 2. Convenience / Backward-Compatible Aliases
-
-For minimal friction when migrating existing scripts:
-
-```python
-async with ThreadsClient(user_id="...", access_token="...") as client:
-    post_id = await client.post("Simple text post", topic_tag="News")
-    carousel_id = await client.post_carousel("Carousel post", items=[...])
-```
-
-### 3. Listing and Deleting Posts
+### 2. Listing and Deleting Posts
 
 ```python
 async with ThreadsClient(user_id="YOUR_USER_ID", access_token="YOUR_ACCESS_TOKEN") as client:
@@ -98,15 +98,15 @@ async with ThreadsClient(user_id="YOUR_USER_ID", access_token="YOUR_ACCESS_TOKEN
     print(f"Deleted: {success}")
 ```
 
-### 4. CLI Token Management
+### 3. CLI Token Management
 
-Keep long-lived 60-day tokens fresh automatically:
+Install with the `cli` extra (`pip install "threads-client[cli]"`) to keep long-lived 60-day tokens fresh automatically:
 
 ```bash
 # Refresh long-lived token and update .env automatically
 threads-client token refresh --env-file .env
 
-# Exchange short-lived token for long-lived token
+# Exchange short-lived token (also supports THREADS_SHORT_TOKEN / THREADS_APP_SECRET env vars)
 threads-client token exchange --short-token <SHORT_TOKEN> --app-secret <APP_SECRET> --env-file .env
 ```
 

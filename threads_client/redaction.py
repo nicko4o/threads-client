@@ -4,7 +4,7 @@ import re
 from collections.abc import Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from threads_client.config import SENSITIVE_PARAM_KEYS
+from threads_client.config import MIN_SECRET_MASK_LENGTH, SENSITIVE_PARAM_KEYS
 
 _REDACTED = "[REDACTED]"
 
@@ -31,10 +31,9 @@ def mask_text(text: str, extra_secrets: Sequence[str] = ()) -> str:
 
     masked = text
     for secret in extra_secrets:
-        if secret and len(secret) >= 4:
+        if secret and len(secret) >= MIN_SECRET_MASK_LENGTH:
             masked = masked.replace(secret, _REDACTED)
 
-    # Regex mask for sensitive key-value pairs in JSON text (e.g. "access_token": "...")
     for key in SENSITIVE_PARAM_KEYS:
         pattern = rf'("{key}"\s*:\s*)"([^"]+)"'
         masked = re.sub(pattern, rf'\1"{_REDACTED}"', masked, flags=re.IGNORECASE)

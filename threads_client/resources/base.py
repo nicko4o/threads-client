@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from urllib.parse import urljoin
+from dataclasses import dataclass, field
+from typing import Final
+from urllib.parse import urljoin, urlsplit
 
 from threads_client.config import DEFAULT_THREADS_API_HOST
-from threads_client.exceptions import ThreadsAuthenticationError
+from threads_client.exceptions import ThreadsAuthenticationError, ThreadsValidationError
 from threads_client.transport import Transport
+
+_FORBIDDEN_SEGMENT_CHARS: Final[frozenset[str]] = frozenset({"/", "\\", "?", "#", ":"})
 
 
 @dataclass
@@ -13,7 +16,7 @@ class ClientContext:
     """Shared state container for credentials and base configuration (Single Source of Truth)."""
 
     user_id: str = "me"
-    access_token: str | None = None
+    access_token: str | None = field(default=None, repr=False)
     base_url: str = DEFAULT_THREADS_API_HOST
 
 
@@ -36,11 +39,23 @@ class BaseResource:
             base_url=base_url,
         )
 
-    def _resolve_url(self, path_or_url: str) -> str:
-        if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
-            return path_or_url
+    def _resolve_url(self, path: str) -> str:
+        if "://" in path or path.startswith("//"):
+            raise ThreadsValidationError(f"Absolute URLs are not permitted as endpoint paths: {path!r}")
         base = self._context.base_url if self._context.base_url.endswith("/") else f"{self._context.base_url}/"
-        return urljoin(base, path_or_url)
+        resolved = urljoin(base, path)
+        base_parts = urlsplit(base)
+        resolved_parts = urlsplit(resolved)
+        if resolved_parts.scheme != base_parts.scheme or resolved_parts.netloc != base_parts.netloc:
+            raise ThreadsValidationError(f"Endpoint path escaped configured base host: {path!r}")
+        return resolved
+
+    def _validate_path_segment(self, value: str, field_name: str) -> str:
+        if not value or any(ch.isspace() for ch in value):
+            raise ThreadsValidationError(f"Invalid {field_name}: must be a non-empty identifier without whitespace.")
+        if value == "." or ".." in value or any(ch in _FORBIDDEN_SEGMENT_CHARS for ch in value):
+            raise ThreadsValidationError(f"Invalid {field_name}: contains forbidden path characters.")
+        return value
 
     def _require_access_token(self) -> str:
         if not self._context.access_token:
