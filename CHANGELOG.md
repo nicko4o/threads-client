@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- `Retry-After` header support with configurable `max_retry_after` cap (default `60s`) on `ThreadsClient` / `Transport`, exposing `retry_after` on `ThreadsAPIError` and failing fast when server wait time exceeds the cap.
+- Bounded jitter on exponential retry backoff to prevent thundering-herd retries across concurrent bots.
+- Optional `poll_max_attempts` and `poll_delay` parameters on `PostsResource.create()` and `PostsResource.create_carousel()`.
+- Environment variable support (`THREADS_ACCESS_TOKEN`, `THREADS_SHORT_TOKEN`, `THREADS_APP_SECRET`) for CLI token commands.
+
+### Changed
+- **Breaking**: Moved `typer` from core dependencies to optional extra `threads-client[cli]`. Pure SDK installations no longer pull CLI dependencies.
+- **Breaking**: Enforced Meta Threads carousel item count bounds (`2 <= len(items) <= 20`) and `http(s)://` URL validation for `CarouselMediaItem.url`, `image_url`, and `video_url`.
+- Applied `concurrency_limit` semaphore to carousel child container status polling in `PostsResource.create_carousel()`.
+- Sourced `__version__` dynamically from package metadata (`importlib.metadata`).
+
+### Removed
+- **Breaking**: Removed redundant convenience aliases `ThreadsClient.post()`, `ThreadsClient.post_carousel()`, and `ThreadsClient.delete_post()`. Use `client.posts.create()`, `client.posts.create_carousel()`, and `client.posts.delete()`.
+- **Breaking**: Removed legacy re-exports (`BaseResource`, `ClientContext`, `PostsResource`, `TokensResource`, `sanitize_topic_tag`) from `threads_client.client`. Import resources from `threads_client` or `threads_client.resources`.
+
+### Fixed
+- Fixed `PostsResource.poll_container_status()` hanging until timeout when a container is already in `PUBLISHED` state.
+- Wrapped malformed or non-JSON 200 responses and schema validation failures as `ThreadsAPIError` instead of leaking raw `JSONDecodeError` or `ValidationError`.
+- Fixed negative Meta API error codes being dropped during error parsing.
+- Fixed CLI `.env` updates to create missing parent directories, clean up temporary files on failure, and preserve `export KEY=...` entries.
+
+### Security
+- Redacted sensitive tokens and secrets from raised `ThreadsAPIError` messages (both HTTP and network errors) in addition to log output.
+- Hid `access_token` from `repr()` output on `ClientContext` and `TokenInfo`.
+- Blocked absolute URLs and path-traversal characters in resource path identifiers (`container_id`, `post_id`, `user_id`) to prevent SSRF and credential leakage.
+
 ## [0.2.1] - 2026-09-14
 
 ### Added

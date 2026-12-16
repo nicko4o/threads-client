@@ -68,3 +68,18 @@ def test_token_endpoint_resolves_to_root_host(base_url: str) -> None:
     client = ThreadsClient(base_url=base_url)
     assert client.tokens._resolve_url("/access_token") == "https://graph.threads.net/access_token"
     assert client.tokens._resolve_url("/refresh_access_token") == "https://graph.threads.net/refresh_access_token"
+
+
+@respx.mock
+async def test_token_validation_error_hides_access_token_value(auth_base_url: str) -> None:
+    leaked_token = "NEWLY_ISSUED_SECRET_TOKEN_XYZ"
+    respx.get(f"{auth_base_url}/refresh_access_token").respond(
+        200,
+        json={"access_token": leaked_token, "expires_in": "not_an_integer"},
+    )
+
+    async with ThreadsClient() as client:
+        with pytest.raises(ThreadsAPIError) as exc_info:
+            await client.tokens.refresh(long_token="OLD_TOKEN")
+
+    assert leaked_token not in str(exc_info.value)

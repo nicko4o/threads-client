@@ -123,9 +123,21 @@ async def test_create_carousel_post(
 
 
 async def test_create_carousel_validation(user_id: str, access_token: str) -> None:
+    single = [CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.png")]
+    too_many = [CarouselMediaItem(media_type="IMAGE", url=f"https://example.com/{i}.png") for i in range(21)]
+    valid_two = [
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.png"),
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/2.png"),
+    ]
     async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
-        with pytest.raises(ThreadsValidationError, match="Carousel items cannot be empty"):
+        with pytest.raises(ThreadsValidationError, match="between 2 and 20"):
             await client.posts.create_carousel(text="Empty", items=[])
+        with pytest.raises(ThreadsValidationError, match="between 2 and 20"):
+            await client.posts.create_carousel(text="Single", items=single)
+        with pytest.raises(ThreadsValidationError, match="between 2 and 20"):
+            await client.posts.create_carousel(text="Too many", items=too_many)
+        with pytest.raises(ThreadsValidationError, match="concurrency_limit"):
+            await client.posts.create_carousel(text="Bad limit", items=valid_two, concurrency_limit=0)
 
 
 @respx.mock
@@ -442,6 +454,7 @@ async def test_create_carousel_retry_on_child_not_ready_4279004(
     mock_sleep = mocker.patch("asyncio.sleep")
     respx.post(f"{base_url}/{user_id}/threads").side_effect = [
         httpx.Response(200, json={"id": "cnt_child_1"}),
+        httpx.Response(200, json={"id": "cnt_child_2"}),
         httpx.Response(
             400,
             json={
@@ -456,10 +469,14 @@ async def test_create_carousel_retry_on_child_not_ready_4279004(
         httpx.Response(200, json={"id": "cnt_carousel_parent"}),
     ]
     respx.get(f"{base_url}/cnt_child_1").respond(200, json={"status": "FINISHED"})
+    respx.get(f"{base_url}/cnt_child_2").respond(200, json={"status": "FINISHED"})
     respx.get(f"{base_url}/cnt_carousel_parent").respond(200, json={"status": "FINISHED"})
     respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "post_carousel_4279004_ok"})
 
-    items = [CarouselMediaItem(media_type="IMAGE", url="https://example.com/item1.png")]
+    items = [
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/item1.png"),
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/item2.png"),
+    ]
     async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
         result = await client.posts.create_carousel(text="Carousel 4279004 test", items=items)
         assert result.post_id == "post_carousel_4279004_ok"
@@ -513,3 +530,125 @@ async def test_iter_posts_terminates_on_stagnant_cursor(base_url: str, user_id: 
 
     # Must terminate after discovering the stagnant cursor on page 2, preventing infinite loop
     assert len(posts) == 2
+
+
+@respx.mock
+async def test_poll_container_status_published_returns_immediately(
+    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
+) -> None:
+    mock_sleep = mocker.patch("asyncio.sleep")
+    respx.get(f"{base_url}/cnt_already_pub").respond(200, json={"id": "cnt_already_pub", "status": "PUBLISHED"})
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        status = await client.posts.poll_container_status("cnt_already_pub")
+        assert status.status == "PUBLISHED"
+
+    mock_sleep.assert_not_called()
+
+
+async def test_poll_container_status_invalid_params_fail_fast(user_id: str, access_token: str) -> None:
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="max_attempts"):
+            await client.posts.poll_container_status("cnt_1", max_attempts=0)
+        with pytest.raises(ThreadsValidationError, match="delay"):
+            await client.posts.poll_container_status("cnt_1", delay=-1)
+
+
+async def test_media_url_validation(user_id: str, access_token: str) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="Invalid media URL"):
+        CarouselMediaItem(media_type="IMAGE", url="relative/path.png")
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="Invalid image_url"):
+            await client.posts.create(text="Bad image", image_url="ftp://example.com/a.jpg")
+        with pytest.raises(ThreadsValidationError, match="Invalid video_url"):
+            await client.posts.create(text="Bad video", video_url="not-a-url")
+
+
+async def test_ssrf_and_path_traversal_blocked(user_id: str, access_token: str) -> None:
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="forbidden path characters"):
+            await client.posts.get_container_status("https://evil.example/steal")
+        with pytest.raises(ThreadsValidationError, match="forbidden path characters"):
+            await client.posts.delete("../other_post")
+        with pytest.raises(ThreadsValidationError, match="forbidden path characters"):
+            await client.posts.delete(".")
+        with pytest.raises(ThreadsValidationError, match="Absolute URLs are not permitted"):
+            client.posts._resolve_url("https://evil.example/steal")
+
+
+@respx.mock
+async def test_create_fails_fast_on_invalid_poll_params_without_http(
+    base_url: str, user_id: str, access_token: str
+) -> None:
+    route = respx.post(f"{base_url}/{user_id}/threads").respond(200, json={"id": "should_not_be_created"})
+    items = [
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.png"),
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/2.png"),
+    ]
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="max_attempts"):
+            await client.posts.create(text="Bad poll", poll_max_attempts=0)
+        with pytest.raises(ThreadsValidationError, match="delay"):
+            await client.posts.create_carousel(text="Bad poll", items=items, poll_delay=-1)
+
+    assert not route.called
+
+
+@respx.mock
+async def test_create_carousel_throttles_child_polling_concurrency(
+    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
+) -> None:
+    import asyncio
+
+    from threads_client.models import ContainerStatus
+
+    respx.post(f"{base_url}/{user_id}/threads").side_effect = [
+        httpx.Response(200, json={"id": f"cnt_child_{i}"}) for i in range(4)
+    ] + [httpx.Response(200, json={"id": "cnt_parent"})]
+    respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "post_throttled"})
+
+    active = 0
+    max_active = 0
+
+    async def _tracked_poll(
+        container_id: str,
+        *,
+        max_attempts: int = 30,
+        delay: float = 5.0,
+    ) -> ContainerStatus:
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return ContainerStatus(id=container_id, status="FINISHED")
+
+    items = [CarouselMediaItem(media_type="IMAGE", url=f"https://example.com/{i}.png") for i in range(4)]
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        mocker.patch.object(client.posts, "poll_container_status", side_effect=_tracked_poll)
+        result = await client.posts.create_carousel(text="Throttled", items=items, concurrency_limit=2)
+        assert result.post_id == "post_throttled"
+
+    assert max_active <= 2
+
+
+@respx.mock
+async def test_create_post_custom_poll_options(
+    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
+) -> None:
+    mock_sleep = mocker.patch("asyncio.sleep")
+    respx.post(f"{base_url}/{user_id}/threads").respond(200, json={"id": "cnt_custom"})
+    respx.get(f"{base_url}/cnt_custom").side_effect = [
+        httpx.Response(200, json={"status": "IN_PROGRESS"}),
+        httpx.Response(200, json={"status": "FINISHED"}),
+    ]
+    respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "post_custom"})
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        result = await client.posts.create(text="Custom poll", poll_max_attempts=5, poll_delay=0.5)
+        assert result.post_id == "post_custom"
+
+    mock_sleep.assert_called_once_with(0.5)

@@ -147,3 +147,61 @@ def test_threads_api_error_from_invalid_json_fallback() -> None:
 
     assert err.status_code == 500
     assert err.is_transient is True
+
+
+def test_threads_api_error_negative_code_and_secret_masking() -> None:
+    request = httpx.Request("GET", "https://graph.threads.net/v1.0/me")
+    response = httpx.Response(
+        status_code=400,
+        request=request,
+        json={"error": {"message": "Token SECRET_TOKEN_12345 rejected", "code": -1}},
+    )
+    err = ThreadsAPIError.from_http_error(
+        httpx.HTTPStatusError("Bad Request", request=request, response=response),
+        extra_secrets=["SECRET_TOKEN_12345"],
+    )
+    assert err.code == -1
+    assert "SECRET_TOKEN_12345" not in err.message
+    assert "[REDACTED]" in err.message
+
+
+def test_threads_api_error_parses_retry_after_header() -> None:
+    request = httpx.Request("GET", "https://graph.threads.net/v1.0/me")
+    response = httpx.Response(
+        status_code=429,
+        request=request,
+        headers={"Retry-After": "12"},
+        json={"error": {"message": "Too many requests"}},
+    )
+    err = ThreadsAPIError.from_http_error(
+        httpx.HTTPStatusError("Too Many Requests", request=request, response=response),
+    )
+    assert isinstance(err, ThreadsRateLimitError)
+    assert err.retry_after == 12.0
+
+
+def test_threads_api_error_parses_retry_after_http_date_and_rejects_nan() -> None:
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    request = httpx.Request("GET", "https://graph.threads.net/v1.0/me")
+    future_http_date = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
+    resp_date = httpx.Response(
+        status_code=429,
+        request=request,
+        headers={"Retry-After": future_http_date},
+        json={"error": {"message": "Rate limited"}},
+    )
+    err_date = ThreadsAPIError.from_http_error(httpx.HTTPStatusError("429", request=request, response=resp_date))
+    assert err_date.retry_after is not None
+    assert 20.0 <= err_date.retry_after <= 35.0
+
+    for bad_val in ("nan", "inf", "-inf"):
+        resp_bad = httpx.Response(
+            status_code=429,
+            request=request,
+            headers={"Retry-After": bad_val},
+            json={"error": {"message": "Rate limited"}},
+        )
+        err_bad = ThreadsAPIError.from_http_error(httpx.HTTPStatusError("429", request=request, response=resp_bad))
+        assert err_bad.retry_after is None

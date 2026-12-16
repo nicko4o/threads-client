@@ -7,7 +7,7 @@ import pytest
 import pytest_mock
 import respx
 
-from threads_client.exceptions import ThreadsAPIError
+from threads_client.exceptions import ThreadsAPIError, ThreadsRateLimitError
 from threads_client.transport.client import Transport
 
 
@@ -76,7 +76,9 @@ async def test_transport_transient_retry(transport: Transport, mocker: pytest_mo
     assert resp.status_code == 200
     assert resp.json() == {"recovered": True}
     assert route.call_count == 2
-    mock_sleep.assert_called_once_with(1.0)
+    mock_sleep.assert_called_once()
+    wait_arg = mock_sleep.call_args.args[0]
+    assert 1.0 <= wait_arg <= 1.25
 
 
 @respx.mock
@@ -114,7 +116,9 @@ async def test_transport_network_error_retry(transport: Transport, mocker: pytes
     assert resp.status_code == 200
     assert resp.json() == {"recovered": True}
     assert route.call_count == 2
-    mock_sleep.assert_called_once_with(1.0)
+    mock_sleep.assert_called_once()
+    wait_arg = mock_sleep.call_args.args[0]
+    assert 1.0 <= wait_arg <= 1.25
 
 
 @respx.mock
@@ -160,4 +164,82 @@ async def test_transport_gateway_error_retry_and_fallback(
     assert resp.status_code == 200
     assert resp.json() == {"recovered": True}
     assert route.call_count == 2
-    mock_sleep.assert_called_once_with(1.0)
+    mock_sleep.assert_called_once()
+    wait_arg = mock_sleep.call_args.args[0]
+    assert 1.0 <= wait_arg <= 1.25
+
+
+@respx.mock
+async def test_transport_retry_after_respected(transport: Transport, mocker: pytest_mock.MockerFixture) -> None:
+    mock_sleep = mocker.patch("asyncio.sleep")
+    test_url = "https://graph.threads.net/v1.0/rate_limited"
+    route = respx.get(test_url)
+    route.side_effect = [
+        httpx.Response(
+            429,
+            headers={"Retry-After": "7"},
+            json={"error": {"message": "Rate limited"}},
+            request=httpx.Request("GET", test_url),
+        ),
+        httpx.Response(200, json={"ok": True}, request=httpx.Request("GET", test_url)),
+    ]
+
+    resp = await transport.request("GET", test_url, max_retries=3)
+    assert resp.status_code == 200
+    mock_sleep.assert_called_once_with(7.0)
+
+
+@respx.mock
+async def test_transport_retry_after_exceeds_cap_fails_fast(mocker: pytest_mock.MockerFixture) -> None:
+    mock_sleep = mocker.patch("asyncio.sleep")
+    test_url = "https://graph.threads.net/v1.0/rate_limited_long"
+    route = respx.get(test_url).respond(
+        429,
+        headers={"Retry-After": "3600"},
+        json={"error": {"message": "Rate limited for an hour"}},
+    )
+
+    async with httpx.AsyncClient() as client:
+        transport = Transport(client, max_retry_after=60.0)
+        with pytest.raises(ThreadsRateLimitError) as exc_info:
+            await transport.request("GET", test_url, max_retries=3)
+
+    assert exc_info.value.retry_after == 3600.0
+    assert route.call_count == 1
+    mock_sleep.assert_not_called()
+
+
+@respx.mock
+async def test_transport_network_error_masks_secrets_in_exception(
+    transport: Transport, mocker: pytest_mock.MockerFixture
+) -> None:
+    mocker.patch("asyncio.sleep")
+    test_url = "https://graph.threads.net/v1.0/net_leak"
+    respx.get(test_url).side_effect = httpx.ConnectError(
+        "Failed connecting with secret MY_SUPER_SECRET_TOKEN",
+        request=httpx.Request("GET", test_url),
+    )
+
+    with pytest.raises(ThreadsAPIError) as exc_info:
+        await transport.request("GET", test_url, max_retries=1, extra_secrets=["MY_SUPER_SECRET_TOKEN"])
+
+    assert "MY_SUPER_SECRET_TOKEN" not in str(exc_info.value)
+    assert "[REDACTED]" in str(exc_info.value)
+
+
+@respx.mock
+async def test_transport_request_json_handles_non_json_200(transport: Transport) -> None:
+    test_url = "https://graph.threads.net/v1.0/bad_json_200"
+    respx.get(test_url).respond(200, text="<html>Unexpected HTML</html>")
+
+    with pytest.raises(ThreadsAPIError, match="Invalid JSON response"):
+        await transport.request_json("GET", test_url)
+
+
+@respx.mock
+async def test_transport_request_json_handles_non_dict_payload(transport: Transport) -> None:
+    test_url = "https://graph.threads.net/v1.0/list_json_200"
+    respx.get(test_url).respond(200, json=["not", "an", "object"])
+
+    with pytest.raises(ThreadsAPIError, match="Unexpected non-object JSON response"):
+        await transport.request_json("GET", test_url)
