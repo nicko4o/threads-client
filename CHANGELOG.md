@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Added
 - `InsightsResource` (`client.insights`) with `get_media()` (`GET /{media_id}/insights`) and `get_user()` (`GET /{user_id}/threads_insights`) backed by `InsightMetric`, `InsightValue`, `InsightTotalValue`, `InsightBreakdown`, `InsightBreakdownResult`, and `DemographicsBreakdown`.
 - `PostsResource.list_mentions()` and `PostsResource.iter_mentions()` (`GET /{user_id}/mentions`).
