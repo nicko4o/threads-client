@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 - `UsersResource` (`client.users`) with `get_me()`, `get(user_id)`, and `get_publishing_limit()` backed by `ThreadsUser`, `QuotaConfig`, and `PublishingLimit` models.
 - `PostOptions` and `PollAttachment` Pydantic models with fail-fast validation for `quote_post_id`, `reply_control`, `alt_text`, `link_attachment`, `poll_attachment`, `location_id`, `is_ghost_post`, `is_made_with_ai`, `enable_reply_approvals`, and `allowlisted_country_codes`.
