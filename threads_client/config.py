@@ -31,7 +31,13 @@ MEDIA_NOT_READY_BACKOFF_FACTOR_SECONDS: Final[int] = 3
 MAX_TOPIC_TAG_LENGTH: Final[int] = 50
 MAX_ALT_TEXT_LENGTH: Final[int] = 1000
 MAX_POLL_OPTION_LENGTH: Final[int] = 25
+MAX_TEXT_SPOILER_ENTITIES: Final[int] = 10
+MAX_TEXT_ATTACHMENT_LENGTH: Final[int] = 10000
 COUNTRY_CODE_LENGTH: Final[int] = 2
+MIN_LATITUDE: Final[float] = -90.0
+MAX_LATITUDE: Final[float] = 90.0
+MIN_LONGITUDE: Final[float] = -180.0
+MAX_LONGITUDE: Final[float] = 180.0
 MAX_ERROR_MESSAGE_LENGTH: Final[int] = 500
 MIN_SECRET_MASK_LENGTH: Final[int] = 4
 
@@ -64,10 +70,56 @@ DEFAULT_PUBLISHING_LIMIT_FIELDS: Final[tuple[str, ...]] = (
     "reply_quota_usage",
     "reply_config",
 )
+ALL_PUBLISHING_LIMIT_FIELDS: Final[tuple[str, ...]] = (
+    *DEFAULT_PUBLISHING_LIMIT_FIELDS,
+    "delete_quota_usage",
+    "delete_config",
+    "location_search_quota_usage",
+    "location_search_config",
+)
+DEFAULT_REPLY_FIELDS: Final[tuple[str, ...]] = (
+    "id",
+    "text",
+    "username",
+    "permalink",
+    "timestamp",
+    "media_type",
+    "shortcode",
+    "thumbnail_url",
+    "media_url",
+    "is_reply",
+    "has_replies",
+    "hide_status",
+    "root_post",
+    "replied_to",
+    "children",
+)
+DEFAULT_GHOST_POST_FIELDS: Final[tuple[str, ...]] = (
+    "id",
+    "text",
+    "timestamp",
+    "media_type",
+    "permalink",
+    "shortcode",
+    "username",
+    "ghost_post_status",
+    "ghost_post_expiration_timestamp",
+)
+DEFAULT_LOCATION_FIELDS: Final[tuple[str, ...]] = (
+    "id",
+    "name",
+    "address",
+    "city",
+    "country",
+    "latitude",
+    "longitude",
+    "postal_code",
+)
 
 VALID_CONTAINER_STATUS_STATES: Final[frozenset[str]] = frozenset(
     {"EXPIRED", "ERROR", "FINISHED", "IN_PROGRESS", "PUBLISHED"}
 )
+VALID_APPROVAL_STATUSES: Final[frozenset[str]] = frozenset({"pending", "ignored"})
 VALID_MEDIA_URL_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 
 RATE_LIMIT_CODES: Final[tuple[int, ...]] = (4, 17, 32, 341, 613)

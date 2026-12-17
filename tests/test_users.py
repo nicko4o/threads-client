@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import respx
 
-from threads_client import ThreadsClient
+from threads_client import ALL_PUBLISHING_LIMIT_FIELDS, ThreadsClient
 from threads_client.exceptions import ThreadsAPIError, ThreadsAuthenticationError, ThreadsValidationError
 
 
@@ -66,6 +66,39 @@ async def test_get_publishing_limit(base_url: str, user_id: str, access_token: s
         assert limit.reply_quota_usage == 34
         assert limit.reply_config is not None
         assert limit.reply_config.quota_total == 1000
+
+
+@respx.mock
+async def test_get_publishing_limit_with_custom_fields(base_url: str, user_id: str, access_token: str) -> None:
+    route = respx.get(f"{base_url}/{user_id}/threads_publishing_limit").respond(
+        200,
+        json={
+            "data": [
+                {
+                    "quota_usage": 5,
+                    "config": {"quota_total": 250, "quota_duration": 86400},
+                    "reply_quota_usage": 10,
+                    "reply_config": {"quota_total": 1000, "quota_duration": 86400},
+                    "delete_quota_usage": 2,
+                    "delete_config": {"quota_total": 100, "quota_duration": 86400},
+                    "location_search_quota_usage": 3,
+                    "location_search_config": {"quota_total": 500, "quota_duration": 86400},
+                }
+            ]
+        },
+    )
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        limit = await client.users.get_publishing_limit(fields=ALL_PUBLISHING_LIMIT_FIELDS)
+
+    assert limit.delete_quota_usage == 2
+    assert limit.delete_config is not None
+    assert limit.delete_config.quota_total == 100
+    assert limit.location_search_quota_usage == 3
+    assert limit.location_search_config is not None
+    assert limit.location_search_config.quota_total == 500
+    assert "delete_quota_usage" in route.calls[0].request.url.params["fields"]
+    assert "location_search_quota_usage" in route.calls[0].request.url.params["fields"]
 
 
 @respx.mock

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `RepliesResource` (`client.replies`) with `list()`, `iter_replies()`, `list_conversation()`, `iter_conversation()`, `list_user_replies()`, `iter_user_replies()`, `list_pending()`, `iter_pending()`, `hide()`, `unhide()`, `approve()`, and `ignore()`.
+- `LocationsResource` (`client.locations`) with `search()` supporting query text and/or `(latitude, longitude)` coordinates backed by `ThreadsLocation`.
+- `PostsResource.repost(post_id)`, `PostsResource.list_ghost_posts()`, and `PostsResource.iter_ghost_posts()`.
+- `PostOptions` support for text spoilers (`text_entities` via `TextEntity`), media spoilers (`is_spoiler_media` on `PostOptions` and `CarouselMediaItem`), long-form `text_attachment` (`TextAttachment`), `gif_attachment` (`GifAttachment`), and Instagram Story cross-sharing (`crossreshare_to_ig`, `crossreshare_to_ig_dark_mode`) with fail-fast validation.
+- Optional `fields` parameter on `UsersResource.get_publishing_limit()` with `ALL_PUBLISHING_LIMIT_FIELDS` and expanded `PublishingLimit` fields (`delete_quota_usage`, `delete_config`, `location_search_quota_usage`, `location_search_config`).
+- Expanded `ThreadsPost` with typed `ThreadsObjectRef`, `ThreadsPollAttachment`, `ThreadsGifAttachment`, and `ThreadsTextAttachment` response models plus forward-compatible `extra="allow"`.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

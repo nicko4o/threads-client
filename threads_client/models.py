@@ -10,6 +10,8 @@ from threads_client.config import (
     COUNTRY_CODE_LENGTH,
     MAX_ALT_TEXT_LENGTH,
     MAX_POLL_OPTION_LENGTH,
+    MAX_TEXT_ATTACHMENT_LENGTH,
+    MAX_TEXT_SPOILER_ENTITIES,
     MAX_TOPIC_TAG_LENGTH,
     VALID_MEDIA_URL_SCHEMES,
 )
@@ -17,6 +19,8 @@ from threads_client.config import (
 MediaType = Literal["TEXT", "IMAGE", "VIDEO", "CAROUSEL"]
 CarouselItemMediaType = Literal["IMAGE", "VIDEO"]
 ContainerStatusState = Literal["EXPIRED", "ERROR", "FINISHED", "IN_PROGRESS", "PUBLISHED"]
+ApprovalStatus = Literal["pending", "ignored"]
+TextEntityType = Literal["SPOILER"]
 ReplyControl = Literal[
     "everyone",
     "accounts_you_follow",
@@ -88,6 +92,77 @@ class PollAttachment(BaseModel):
         return json.dumps(payload, ensure_ascii=False)
 
 
+class TextEntity(BaseModel):
+    """Text entity range applied to post text (e.g., spoiler mask)."""
+
+    entity_type: TextEntityType = Field(default="SPOILER", description="Entity type (currently SPOILER)")
+    offset: int = Field(ge=0, description="Zero-based character offset in post text")
+    length: int = Field(ge=1, description="Character length of the entity range")
+
+    def to_api_dict(self) -> dict[str, str | int]:
+        return {
+            "entity_type": self.entity_type,
+            "offset": self.offset,
+            "length": self.length,
+        }
+
+
+class TextAttachment(BaseModel):
+    """Long-form text attachment for text-only Threads posts (up to 10,000 characters)."""
+
+    plaintext: str = Field(description="Plaintext body of the text attachment (1-10,000 characters)")
+    link_attachment_url: str | None = Field(default=None, description="Optional link URL within the text attachment")
+
+    @field_validator("plaintext")
+    @classmethod
+    def _validate_plaintext(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("plaintext cannot be empty or whitespace.")
+        if len(value) > MAX_TEXT_ATTACHMENT_LENGTH:
+            raise ValueError(f"plaintext must be at most {MAX_TEXT_ATTACHMENT_LENGTH} characters.")
+        return value
+
+    @field_validator("link_attachment_url")
+    @classmethod
+    def _validate_link_url(cls, value: str | None) -> str | None:
+        if value is not None and not is_valid_media_url(value):
+            raise ValueError(f"Invalid link_attachment_url (must be a valid http:// or https:// URL): {value!r}")
+        return value
+
+    def to_api_json(self) -> str:
+        payload: dict[str, str] = {"plaintext": self.plaintext}
+        if self.link_attachment_url is not None:
+            payload["link_attachment_url"] = self.link_attachment_url
+        return json.dumps(payload, ensure_ascii=False)
+
+
+class GifAttachment(BaseModel):
+    """GIF attachment for text-only Threads posts."""
+
+    gif_id: str = Field(description="GIF identifier from the selected provider")
+    provider: str = Field(description="GIF provider name (e.g., TENOR, GIPHY)")
+
+    @field_validator("gif_id")
+    @classmethod
+    def _validate_gif_id(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("gif_id cannot be empty or whitespace.")
+        return stripped
+
+    @field_validator("provider")
+    @classmethod
+    def _validate_provider(cls, value: str) -> str:
+        stripped = value.strip().upper()
+        if not stripped:
+            raise ValueError("provider cannot be empty or whitespace.")
+        return stripped
+
+    def to_api_json(self) -> str:
+        return json.dumps({"gif_id": self.gif_id, "provider": self.provider}, ensure_ascii=False)
+
+
 class PostOptions(BaseModel):
     """Optional metadata and publishing controls for Threads posts."""
 
@@ -98,10 +173,22 @@ class PostOptions(BaseModel):
     alt_text: str | None = Field(default=None, description="Accessibility alt text for single image/video")
     link_attachment: str | None = Field(default=None, description="Attached preview URL for text-only posts")
     poll_attachment: PollAttachment | None = Field(default=None, description="Poll options for text-only posts")
+    text_attachment: TextAttachment | None = Field(default=None, description="Long-form text attachment for text posts")
+    gif_attachment: GifAttachment | None = Field(default=None, description="GIF attachment for text-only posts")
+    text_entities: tuple[TextEntity, ...] | None = Field(
+        default=None,
+        description="Text spoiler entity ranges (1-10 entities)",
+    )
+    is_spoiler_media: bool = Field(default=False, description="Mark image/video/carousel media as spoiler")
     location_id: str | None = Field(default=None, description="Location ID tagged to the post")
     is_ghost_post: bool = Field(default=False, description="Publish as a 24-hour expiring text-only ghost post")
     is_made_with_ai: bool = Field(default=False, description="Label content as AI-generated")
     enable_reply_approvals: bool = Field(default=False, description="Require manual approval for replies")
+    crossreshare_to_ig: bool = Field(default=False, description="Cross-share post as an Instagram Story")
+    crossreshare_to_ig_dark_mode: bool = Field(
+        default=False,
+        description="Render cross-shared Instagram Story in dark mode (requires crossreshare_to_ig=True)",
+    )
     allowlisted_country_codes: tuple[str, ...] | None = Field(
         default=None,
         description="ISO 3166-1 alpha-2 country codes allowed to view the post",
@@ -129,6 +216,17 @@ class PostOptions(BaseModel):
             raise ValueError("Identifier cannot be empty or whitespace.")
         return stripped
 
+    @field_validator("text_entities")
+    @classmethod
+    def _check_text_entities(cls, value: tuple[TextEntity, ...] | None) -> tuple[TextEntity, ...] | None:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("text_entities cannot be empty when provided.")
+        if len(value) > MAX_TEXT_SPOILER_ENTITIES:
+            raise ValueError(f"text_entities supports at most {MAX_TEXT_SPOILER_ENTITIES} entities per post.")
+        return value
+
     @field_validator("allowlisted_country_codes")
     @classmethod
     def _check_country_codes(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
@@ -143,6 +241,30 @@ class PostOptions(BaseModel):
                 raise ValueError(f"Invalid ISO 3166-1 alpha-2 country code: {code!r}")
             normalized.append(upper)
         return tuple(normalized)
+
+    @model_validator(mode="after")
+    def _check_cross_field_constraints(self) -> PostOptions:
+        if self.crossreshare_to_ig_dark_mode and not self.crossreshare_to_ig:
+            raise ValueError("crossreshare_to_ig_dark_mode requires crossreshare_to_ig=True.")
+        if self.text_attachment is not None and self.poll_attachment is not None:
+            raise ValueError("text_attachment cannot be combined with poll_attachment.")
+        if self.is_ghost_post:
+            self._validate_ghost_post_constraints()
+        return self
+
+    def _validate_ghost_post_constraints(self) -> None:
+        disallowed: tuple[tuple[str, bool], ...] = (
+            ("reply_to_id", self.reply_to_id is not None),
+            ("enable_reply_approvals", self.enable_reply_approvals),
+            ("poll_attachment", self.poll_attachment is not None),
+            ("text_attachment", self.text_attachment is not None),
+            ("gif_attachment", self.gif_attachment is not None),
+            ("link_attachment", self.link_attachment is not None),
+            ("is_spoiler_media", self.is_spoiler_media),
+        )
+        for field_name, is_set in disallowed:
+            if is_set:
+                raise ValueError(f"{field_name} cannot be used with is_ghost_post=True.")
 
     def to_payload(self) -> dict[str, str]:
         payload: dict[str, str] = {}
@@ -162,12 +284,23 @@ class PostOptions(BaseModel):
                 payload[key] = val
         if self.poll_attachment is not None:
             payload["poll_attachment"] = self.poll_attachment.to_api_json()
-        if self.is_ghost_post:
-            payload["is_ghost_post"] = "true"
-        if self.is_made_with_ai:
-            payload["is_made_with_ai"] = "true"
-        if self.enable_reply_approvals:
-            payload["enable_reply_approvals"] = "true"
+        if self.text_attachment is not None:
+            payload["text_attachment"] = self.text_attachment.to_api_json()
+        if self.gif_attachment is not None:
+            payload["gif_attachment"] = self.gif_attachment.to_api_json()
+        if self.text_entities is not None:
+            payload["text_entities"] = json.dumps([e.to_api_dict() for e in self.text_entities])
+        bool_flags: tuple[tuple[str, bool], ...] = (
+            ("is_spoiler_media", self.is_spoiler_media),
+            ("is_ghost_post", self.is_ghost_post),
+            ("is_made_with_ai", self.is_made_with_ai),
+            ("enable_reply_approvals", self.enable_reply_approvals),
+            ("crossreshare_to_ig", self.crossreshare_to_ig),
+            ("crossreshare_to_ig_dark_mode", self.crossreshare_to_ig_dark_mode),
+        )
+        for key, enabled in bool_flags:
+            if enabled:
+                payload[key] = "true"
         if self.allowlisted_country_codes is not None:
             payload["allowlisted_country_codes"] = json.dumps(list(self.allowlisted_country_codes))
         return payload
@@ -177,6 +310,7 @@ class CarouselMediaItem(BaseModel):
     media_type: CarouselItemMediaType = Field(description="Media type for carousel item: IMAGE or VIDEO")
     url: str = Field(description="Publicly accessible URL of the media asset")
     alt_text: str | None = Field(default=None, description="Accessibility alt text for this carousel item")
+    is_spoiler_media: bool = Field(default=False, description="Mark this carousel item media as spoiler")
 
     @field_validator("url")
     @classmethod
@@ -202,15 +336,49 @@ class PostCreateResult(BaseModel):
     container_id: str = Field(description="Underlying creation container ID")
 
 
-class ThreadsPostChild(BaseModel):
+class ThreadsObjectRef(BaseModel):
     id: str
+
+
+ThreadsPostChild = ThreadsObjectRef
 
 
 class ThreadsPostChildren(BaseModel):
     data: list[ThreadsPostChild] = Field(default_factory=list)
 
 
+class ThreadsPollAttachment(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    option_a: str | None = None
+    option_b: str | None = None
+    option_c: str | None = None
+    option_d: str | None = None
+    option_a_votes_percentage: float | None = None
+    option_b_votes_percentage: float | None = None
+    option_c_votes_percentage: float | None = None
+    option_d_votes_percentage: float | None = None
+    total_votes: int | None = None
+    expiration_timestamp: int | None = None
+
+
+class ThreadsGifAttachment(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    gif_id: str | None = None
+    provider: str | None = None
+
+
+class ThreadsTextAttachment(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    plaintext: str | None = None
+    link_attachment_url: str | None = None
+
+
 class ThreadsPost(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     id: str
     text: str | None = None
     timestamp: str | None = None
@@ -221,8 +389,22 @@ class ThreadsPost(BaseModel):
     thumbnail_url: str | None = None
     username: str | None = None
     is_quote_post: bool | None = None
+    quoted_post: ThreadsObjectRef | None = None
+    reposted_post: ThreadsObjectRef | None = None
+    root_post: ThreadsObjectRef | None = None
+    replied_to: ThreadsObjectRef | None = None
+    is_reply: bool | None = None
+    has_replies: bool | None = None
+    hide_status: str | None = None
+    reply_audience: str | None = None
     topic_tag: str | None = None
     alt_text: str | None = None
+    link_attachment_url: str | None = None
+    poll_attachment: ThreadsPollAttachment | None = None
+    gif_attachment: ThreadsGifAttachment | None = None
+    text_attachment: ThreadsTextAttachment | None = None
+    ghost_post_status: str | None = None
+    ghost_post_expiration_timestamp: str | None = None
     children: ThreadsPostChildren | None = None
 
 
@@ -261,10 +443,29 @@ class QuotaConfig(BaseModel):
 
 
 class PublishingLimit(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     quota_usage: int = 0
     config: QuotaConfig | None = None
     reply_quota_usage: int = 0
     reply_config: QuotaConfig | None = None
+    delete_quota_usage: int | None = None
+    delete_config: QuotaConfig | None = None
+    location_search_quota_usage: int | None = None
+    location_search_config: QuotaConfig | None = None
+
+
+class ThreadsLocation(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    address: str | None = None
+    city: str | None = None
+    country: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    postal_code: str | None = None
 
 
 class TokenInfo(BaseModel):
