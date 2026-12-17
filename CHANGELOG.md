@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `UsersResource` (`client.users`) with `get_me()`, `get(user_id)`, and `get_publishing_limit()` backed by `ThreadsUser`, `QuotaConfig`, and `PublishingLimit` models.
+- `PostOptions` and `PollAttachment` Pydantic models with fail-fast validation for `quote_post_id`, `reply_control`, `alt_text`, `link_attachment`, `poll_attachment`, `location_id`, `is_ghost_post`, `is_made_with_ai`, `enable_reply_approvals`, and `allowlisted_country_codes`.
+- Per-item `alt_text` support on `CarouselMediaItem` and `PostsResource.create_carousel_item_container()`.
+- Single-step text publishing via `auto_publish_text=True` on `PostsResource.create()` and `create_container()`.
+- `PostsResource.get(post_id, fields=...)` for fetching single post details including carousel `children`.
+- `since`, `until`, `before`, and optional `fields` overrides on `PostsResource.list()` (and `since`, `until`, `fields` on `iter_posts()`), plus expanded `ThreadsPost` fields.
+
+### Changed
+- **Breaking**: Consolidated `topic_tag` and `reply_to_id` parameters on `PostsResource.create()`, `create_container()`, `create_carousel()`, and `create_carousel_container()` into the `options: PostOptions | None` parameter.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

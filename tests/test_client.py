@@ -54,9 +54,11 @@ async def test_client_token_dynamic_mutation_ssot(base_url: str) -> None:
         assert client.access_token is None
         client.access_token = "DYNAMIC_TOKEN_123"
         assert client.posts._require_access_token() == "DYNAMIC_TOKEN_123"
+        assert client.users._require_access_token() == "DYNAMIC_TOKEN_123"
 
         client.user_id = "me"
         assert client.posts._user_id == "me"
+        assert client.users._user_id == "me"
 
         result = await client.posts.create(text="Dynamic token test")
         assert result.post_id == "post_dynamic_100"

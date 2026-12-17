@@ -14,7 +14,7 @@ from threads_client.exceptions import (
     ThreadsTimeoutError,
     ThreadsValidationError,
 )
-from threads_client.models import CarouselMediaItem, ThreadsPaging, ThreadsPost
+from threads_client.models import CarouselMediaItem, PollAttachment, PostOptions, ThreadsPaging, ThreadsPost
 
 
 def _req_body(call_index: int = 0) -> str:
@@ -57,7 +57,7 @@ async def test_create_image_post(
         result = await client.posts.create(
             text="Baseball photo",
             image_url="https://example.com/photo.jpg",
-            topic_tag="MLB",
+            options=PostOptions(topic_tag="MLB"),
         )
         assert result.post_id == "post_img_200"
 
@@ -116,7 +116,7 @@ async def test_create_carousel_post(
         result = await client.posts.create_carousel(
             text="Double highlight",
             items=items,
-            topic_tag="Baseball",
+            options=PostOptions(topic_tag="Baseball"),
         )
         assert result.post_id == "post_carousel_400"
         assert result.container_id == "cnt_carousel_parent"
@@ -652,3 +652,286 @@ async def test_create_post_custom_poll_options(
         assert result.post_id == "post_custom"
 
     mock_sleep.assert_called_once_with(0.5)
+
+
+@respx.mock
+async def test_create_text_post_with_advanced_options(
+    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
+) -> None:
+    from urllib.parse import parse_qs
+
+    mocker.patch("asyncio.sleep")
+    respx.post(f"{base_url}/{user_id}/threads").side_effect = [
+        httpx.Response(200, json={"id": "cnt_adv_1"}),
+        httpx.Response(200, json={"id": "cnt_ghost_1"}),
+    ]
+    respx.get(f"{base_url}/cnt_adv_1").respond(200, json={"status": "FINISHED"})
+    respx.get(f"{base_url}/cnt_ghost_1").respond(200, json={"status": "FINISHED"})
+    respx.post(f"{base_url}/{user_id}/threads_publish").side_effect = [
+        httpx.Response(200, json={"id": "post_adv_100"}),
+        httpx.Response(200, json={"id": "post_ghost_200"}),
+    ]
+
+    opts = PostOptions(
+        topic_tag="#Tech.News&More",
+        reply_to_id="post_parent_1",
+        quote_post_id="post_quote_2",
+        reply_control="followers_only",
+        link_attachment="https://example.com/article",
+        poll_attachment=PollAttachment(option_a="Python", option_b="Rust", option_c="Go"),
+        location_id="123456789",
+        is_made_with_ai=True,
+        enable_reply_approvals=True,
+        allowlisted_country_codes=("tw", "us"),
+    )
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        result = await client.posts.create(text="Advanced post", options=opts)
+        assert result.post_id == "post_adv_100"
+        ghost = await client.posts.create(text="Ephemeral post", options=PostOptions(is_ghost_post=True))
+        assert ghost.post_id == "post_ghost_200"
+
+    parsed = parse_qs(_req_body(0))
+    assert parsed["topic_tag"] == ["TechNewsMore"]
+    assert parsed["reply_to_id"] == ["post_parent_1"]
+    assert parsed["quote_post_id"] == ["post_quote_2"]
+    assert parsed["reply_control"] == ["followers_only"]
+    assert parsed["link_attachment"] == ["https://example.com/article"]
+    assert parsed["poll_attachment"] == ['{"option_a": "Python", "option_b": "Rust", "option_c": "Go"}']
+    assert parsed["location_id"] == ["123456789"]
+    assert parsed["is_made_with_ai"] == ["true"]
+    assert parsed["enable_reply_approvals"] == ["true"]
+    assert parsed["allowlisted_country_codes"] == ['["TW", "US"]']
+    assert parse_qs(_req_body(3))["is_ghost_post"] == ["true"]
+
+
+@respx.mock
+async def test_create_text_post_auto_publish_skips_poll_and_publish(
+    base_url: str, user_id: str, access_token: str
+) -> None:
+    create_route = respx.post(f"{base_url}/{user_id}/threads").respond(200, json={"id": "post_direct_777"})
+    publish_route = respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "unused"})
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        result = await client.posts.create(text="Direct publish", auto_publish_text=True)
+        assert result.post_id == "post_direct_777"
+        assert result.container_id == "post_direct_777"
+
+    assert create_route.call_count == 1
+    assert not publish_route.called
+    assert "auto_publish_text=true" in _req_body(0)
+
+
+@respx.mock
+async def test_create_image_and_carousel_with_alt_text(
+    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
+) -> None:
+    from urllib.parse import parse_qs
+
+    mocker.patch("asyncio.sleep")
+    respx.post(f"{base_url}/{user_id}/threads").side_effect = [
+        httpx.Response(200, json={"id": "cnt_img_alt"}),
+        httpx.Response(200, json={"id": "cnt_item_alt_1"}),
+        httpx.Response(200, json={"id": "cnt_item_alt_2"}),
+        httpx.Response(200, json={"id": "cnt_carousel_alt_parent"}),
+    ]
+    for cid in ("cnt_img_alt", "cnt_item_alt_1", "cnt_item_alt_2", "cnt_carousel_alt_parent"):
+        respx.get(f"{base_url}/{cid}").respond(200, json={"status": "FINISHED"})
+    respx.post(f"{base_url}/{user_id}/threads_publish").side_effect = [
+        httpx.Response(200, json={"id": "post_img_alt"}),
+        httpx.Response(200, json={"id": "post_carousel_alt"}),
+    ]
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        await client.posts.create(
+            text="Photo",
+            image_url="https://example.com/p.png",
+            options=PostOptions(alt_text="Chart showing growth"),
+        )
+        items = [
+            CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.png", alt_text="Slide 1"),
+            CarouselMediaItem(media_type="IMAGE", url="https://example.com/2.png", alt_text="Slide 2"),
+        ]
+        await client.posts.create_carousel(text="Slides", items=items, options=PostOptions(is_made_with_ai=True))
+
+    assert parse_qs(_req_body(0))["alt_text"] == ["Chart showing growth"]
+    item_bodies = [parse_qs(_req_body(3)), parse_qs(_req_body(4))]
+    alt_texts = {b["alt_text"][0] for b in item_bodies}
+    assert alt_texts == {"Slide 1", "Slide 2"}
+
+
+def test_post_options_and_poll_model_validation() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="cannot be empty"):
+        PollAttachment(option_a="   ", option_b="B")
+    with pytest.raises(ValidationError, match="at most 25"):
+        PollAttachment(option_a="A" * 26, option_b="B")
+    with pytest.raises(ValidationError, match="option_c must be provided"):
+        PollAttachment(option_a="A", option_b="B", option_d="D")
+    with pytest.raises(ValidationError, match="at most 1000"):
+        PostOptions(alt_text="x" * 1001)
+    with pytest.raises(ValidationError, match="Invalid link_attachment"):
+        PostOptions(link_attachment="ftp://example.com/a")
+    with pytest.raises(ValidationError, match="ISO 3166-1 alpha-2"):
+        PostOptions(allowlisted_country_codes=("USA",))
+    with pytest.raises(ValidationError, match="cannot be empty"):
+        PostOptions(allowlisted_country_codes=())
+    with pytest.raises(ValidationError, match="Identifier cannot be empty"):
+        PostOptions(reply_to_id="   ")
+    with pytest.raises(ValidationError, match="Identifier cannot be empty"):
+        PostOptions(quote_post_id="")
+    with pytest.raises(ValidationError, match="Identifier cannot be empty"):
+        PostOptions(location_id=" ")
+    with pytest.raises(ValidationError, match="at most 1000"):
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.png", alt_text="y" * 1001)
+
+
+@respx.mock
+async def test_post_options_cross_field_validation(user_id: str, access_token: str) -> None:
+    items = [
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.png"),
+        CarouselMediaItem(media_type="IMAGE", url="https://example.com/2.png"),
+    ]
+    poll = PollAttachment(option_a="Yes", option_b="No")
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="poll_attachment is only supported for TEXT"):
+            await client.posts.create(
+                text="Bad",
+                image_url="https://example.com/1.png",
+                options=PostOptions(poll_attachment=poll),
+            )
+        with pytest.raises(ThreadsValidationError, match="link_attachment is only supported for TEXT"):
+            await client.posts.create(
+                text="Bad",
+                video_url="https://example.com/1.mp4",
+                options=PostOptions(link_attachment="https://example.com"),
+            )
+        with pytest.raises(ThreadsValidationError, match="is_ghost_post is only supported for TEXT"):
+            await client.posts.create(
+                text="Bad",
+                image_url="https://example.com/1.png",
+                options=PostOptions(is_ghost_post=True),
+            )
+        with pytest.raises(ThreadsValidationError, match="alt_text is only supported for IMAGE or VIDEO"):
+            await client.posts.create(text="Text only", options=PostOptions(alt_text="No media"))
+        with pytest.raises(ThreadsValidationError, match="auto_publish_text is only supported for TEXT"):
+            await client.posts.create(
+                text="Bad auto",
+                image_url="https://example.com/1.png",
+                auto_publish_text=True,
+            )
+        with pytest.raises(ThreadsValidationError, match="individual CarouselMediaItem"):
+            await client.posts.create_carousel(
+                text="Bad carousel alt",
+                items=items,
+                options=PostOptions(alt_text="Outer alt"),
+            )
+        with pytest.raises(ThreadsValidationError, match="poll_attachment is only supported for TEXT"):
+            await client.posts.create_carousel(text="Bad", items=items, options=PostOptions(poll_attachment=poll))
+        with pytest.raises(ThreadsValidationError, match="link_attachment is only supported for TEXT"):
+            await client.posts.create_carousel(
+                text="Bad", items=items, options=PostOptions(link_attachment="https://example.com")
+            )
+        with pytest.raises(ThreadsValidationError, match="is_ghost_post is only supported for TEXT"):
+            await client.posts.create_carousel(text="Bad", items=items, options=PostOptions(is_ghost_post=True))
+        with pytest.raises(ThreadsValidationError, match="at most 1000"):
+            await client.posts.create_carousel_item_container(
+                "IMAGE", image_url="https://example.com/1.png", alt_text="z" * 1001
+            )
+
+
+@respx.mock
+async def test_get_single_post_and_custom_fields(base_url: str, user_id: str, access_token: str) -> None:
+    route = respx.get(f"{base_url}/post_999").respond(
+        200,
+        json={
+            "id": "post_999",
+            "text": "Detailed post",
+            "media_type": "CAROUSEL_ALBUM",
+            "shortcode": "ABC123",
+            "username": "nick",
+            "is_quote_post": True,
+            "topic_tag": "Tech",
+            "children": {"data": [{"id": "child_1"}, {"id": "child_2"}]},
+        },
+    )
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        post = await client.posts.get("post_999")
+        assert post.id == "post_999"
+        assert post.shortcode == "ABC123"
+        assert post.is_quote_post is True
+        assert post.children is not None
+        assert [c.id for c in post.children.data] == ["child_1", "child_2"]
+
+        await client.posts.get("post_999", fields=("id", "text"))
+
+    assert route.calls[1].request.url.params["fields"] == "id,text"
+
+
+@respx.mock
+async def test_get_post_validation_and_malformed_response(base_url: str, user_id: str, access_token: str) -> None:
+    respx.get(f"{base_url}/post_bad").respond(200, json={"text": "missing id"})
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="forbidden path characters"):
+            await client.posts.get("../post_1")
+        with pytest.raises(ThreadsValidationError, match="at least one non-empty field"):
+            await client.posts.get("post_1", fields=[])
+        with pytest.raises(ThreadsValidationError, match="not a str"):
+            await client.posts.get("post_1", fields="id,text")
+        with pytest.raises(ThreadsAPIError, match="Invalid post response"):
+            await client.posts.get("post_bad")
+
+
+@respx.mock
+async def test_list_posts_filters_and_cursor_validation(base_url: str, user_id: str, access_token: str) -> None:
+    route = respx.get(f"{base_url}/{user_id}/threads").respond(200, json={"data": []})
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        await client.posts.list(
+            limit=10,
+            before="cur_prev",
+            since="2026-01-01",
+            until=1767225600,
+            fields=("id", "permalink"),
+        )
+        with pytest.raises(ThreadsValidationError, match="both after and before"):
+            await client.posts.list(after="a", before="b")
+        with pytest.raises(ThreadsValidationError, match="after cursor cannot be empty"):
+            await client.posts.list(after="")
+        with pytest.raises(ThreadsValidationError, match="before cursor cannot be empty"):
+            await client.posts.list(before="   ")
+        with pytest.raises(ThreadsValidationError, match="Invalid user_id"):
+            await client.posts.list(user_id="")
+
+    params = route.calls[0].request.url.params
+    assert params["before"] == "cur_prev"
+    assert params["since"] == "2026-01-01"
+    assert params["until"] == "1767225600"
+    assert params["fields"] == "id,permalink"
+
+
+@respx.mock
+async def test_iter_posts_forwards_filters_and_fields(base_url: str, user_id: str, access_token: str) -> None:
+    route = respx.get(f"{base_url}/{user_id}/threads").respond(
+        200, json={"data": [{"id": "post_1", "text": "Filtered"}]}
+    )
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        posts = [
+            p
+            async for p in client.posts.iter_posts(
+                limit=5,
+                since="2026-01-01",
+                until="2026-12-31",
+                fields=("id", "text"),
+            )
+        ]
+
+    assert [p.id for p in posts] == ["post_1"]
+    params = route.calls[0].request.url.params
+    assert params["since"] == "2026-01-01"
+    assert params["until"] == "2026-12-31"
+    assert params["fields"] == "id,text"

@@ -10,7 +10,7 @@ from threads_client.config import (
     DEFAULT_THREADS_API_HOST,
     DEFAULT_TIMEOUT_SECONDS,
 )
-from threads_client.resources import ClientContext, PostsResource, TokensResource
+from threads_client.resources import ClientContext, PostsResource, TokensResource, UsersResource
 from threads_client.transport import Transport
 
 __all__ = ["ThreadsClient"]
@@ -44,6 +44,10 @@ class ThreadsClient:
             context=self._context,
         )
         self.tokens = TokensResource(
+            transport=self._transport,
+            context=self._context,
+        )
+        self.users = UsersResource(
             transport=self._transport,
             context=self._context,
         )
