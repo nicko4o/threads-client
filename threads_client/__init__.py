@@ -3,7 +3,11 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 
 from threads_client.client import ThreadsClient
-from threads_client.config import ALL_PUBLISHING_LIMIT_FIELDS
+from threads_client.config import (
+    ALL_PUBLISHING_LIMIT_FIELDS,
+    DEFAULT_MEDIA_INSIGHT_METRICS,
+    DEFAULT_USER_INSIGHT_METRICS,
+)
 from threads_client.exceptions import (
     ThreadsAPIError,
     ThreadsAuthenticationError,
@@ -17,13 +21,20 @@ from threads_client.models import (
     ApprovalStatus,
     CarouselMediaItem,
     ContainerStatus,
+    DemographicsBreakdown,
     GifAttachment,
+    InsightBreakdown,
+    InsightBreakdownResult,
+    InsightMetric,
+    InsightTotalValue,
+    InsightValue,
     PollAttachment,
     PostCreateResult,
     PostOptions,
     PublishingLimit,
     QuotaConfig,
     ReplyControl,
+    ShortLivedTokenInfo,
     TextAttachment,
     TextEntity,
     TextEntityType,
@@ -39,9 +50,12 @@ from threads_client.models import (
     ThreadsPostPage,
     ThreadsTextAttachment,
     ThreadsUser,
+    TokenDebugGranularScope,
+    TokenDebugInfo,
     TokenInfo,
 )
 from threads_client.resources import (
+    InsightsResource,
     LocationsResource,
     PostsResource,
     RepliesResource,
@@ -56,10 +70,19 @@ except PackageNotFoundError:
 
 __all__ = [
     "ALL_PUBLISHING_LIMIT_FIELDS",
+    "DEFAULT_MEDIA_INSIGHT_METRICS",
+    "DEFAULT_USER_INSIGHT_METRICS",
     "ApprovalStatus",
     "CarouselMediaItem",
     "ContainerStatus",
+    "DemographicsBreakdown",
     "GifAttachment",
+    "InsightBreakdown",
+    "InsightBreakdownResult",
+    "InsightMetric",
+    "InsightTotalValue",
+    "InsightValue",
+    "InsightsResource",
     "LocationsResource",
     "PollAttachment",
     "PostCreateResult",
@@ -69,6 +92,7 @@ __all__ = [
     "QuotaConfig",
     "RepliesResource",
     "ReplyControl",
+    "ShortLivedTokenInfo",
     "TextAttachment",
     "TextEntity",
     "TextEntityType",
@@ -92,6 +116,8 @@ __all__ = [
     "ThreadsTimeoutError",
     "ThreadsUser",
     "ThreadsValidationError",
+    "TokenDebugGranularScope",
+    "TokenDebugInfo",
     "TokenInfo",
     "TokensResource",
     "UsersResource",

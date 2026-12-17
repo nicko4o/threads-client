@@ -4,7 +4,7 @@ import pytest
 import respx
 
 from threads_client import ThreadsClient
-from threads_client.models import TokenInfo
+from threads_client.models import ShortLivedTokenInfo, TokenInfo
 
 
 def test_client_removed_legacy_aliases() -> None:
@@ -22,6 +22,10 @@ def test_secret_repr_redaction() -> None:
     info = TokenInfo(access_token=secret, expires_in=3600)
     assert secret not in repr(info)
     assert info.access_token == secret
+
+    short_info = ShortLivedTokenInfo(access_token=secret, user_id="123")
+    assert secret not in repr(short_info)
+    assert short_info.access_token == secret
 
 
 @respx.mock
@@ -55,12 +59,14 @@ async def test_client_token_dynamic_mutation_ssot(base_url: str) -> None:
         client.access_token = "DYNAMIC_TOKEN_123"
         assert client.posts._require_access_token() == "DYNAMIC_TOKEN_123"
         assert client.replies._require_access_token() == "DYNAMIC_TOKEN_123"
+        assert client.insights._require_access_token() == "DYNAMIC_TOKEN_123"
         assert client.locations._require_access_token() == "DYNAMIC_TOKEN_123"
         assert client.users._require_access_token() == "DYNAMIC_TOKEN_123"
 
         client.user_id = "me"
         assert client.posts._user_id == "me"
         assert client.replies._user_id == "me"
+        assert client.insights._user_id == "me"
         assert client.locations._user_id == "me"
         assert client.users._user_id == "me"
 
