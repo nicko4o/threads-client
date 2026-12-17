@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final
 from urllib.parse import urljoin, urlsplit
@@ -64,6 +65,19 @@ class BaseResource:
 
     def _get_extra_secrets(self) -> list[str]:
         return [self._context.access_token] if self._context.access_token else []
+
+    def _format_fields(self, fields: Sequence[str] | None, default: tuple[str, ...]) -> str:
+        if isinstance(fields, str):
+            raise ThreadsValidationError("fields must be a sequence of field names, not a str.")
+        selected = default if fields is None else fields
+        cleaned = [f.strip() for f in selected if f and f.strip()]
+        if not cleaned:
+            raise ThreadsValidationError("fields must contain at least one non-empty field name.")
+        return ",".join(cleaned)
+
+    def _resolve_user_id(self, user_id: str | None) -> str:
+        target = self._user_id if user_id is None else user_id
+        return self._validate_path_segment(target, "user_id")
 
     @property
     def _user_id(self) -> str:

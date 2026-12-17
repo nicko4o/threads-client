@@ -29,8 +29,41 @@ ERROR_SUBCODE_MEDIA_NOT_READY: Final[int] = 4279009
 ERROR_SUBCODE_CAROUSEL_CHILD_NOT_READY: Final[int] = 4279004
 MEDIA_NOT_READY_BACKOFF_FACTOR_SECONDS: Final[int] = 3
 MAX_TOPIC_TAG_LENGTH: Final[int] = 50
+MAX_ALT_TEXT_LENGTH: Final[int] = 1000
+MAX_POLL_OPTION_LENGTH: Final[int] = 25
+COUNTRY_CODE_LENGTH: Final[int] = 2
 MAX_ERROR_MESSAGE_LENGTH: Final[int] = 500
 MIN_SECRET_MASK_LENGTH: Final[int] = 4
+
+DEFAULT_POST_FIELDS: Final[tuple[str, ...]] = (
+    "id",
+    "text",
+    "timestamp",
+    "media_type",
+    "permalink",
+    "media_url",
+    "shortcode",
+    "thumbnail_url",
+    "username",
+    "is_quote_post",
+    "topic_tag",
+    "alt_text",
+    "children",
+)
+DEFAULT_USER_FIELDS: Final[tuple[str, ...]] = (
+    "id",
+    "username",
+    "name",
+    "threads_profile_picture_url",
+    "threads_biography",
+    "is_verified",
+)
+DEFAULT_PUBLISHING_LIMIT_FIELDS: Final[tuple[str, ...]] = (
+    "quota_usage",
+    "config",
+    "reply_quota_usage",
+    "reply_config",
+)
 
 VALID_CONTAINER_STATUS_STATES: Final[frozenset[str]] = frozenset(
     {"EXPIRED", "ERROR", "FINISHED", "IN_PROGRESS", "PUBLISHED"}
