@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
 - `RepliesResource` (`client.replies`) with `list()`, `iter_replies()`, `list_conversation()`, `iter_conversation()`, `list_user_replies()`, `iter_user_replies()`, `list_pending()`, `iter_pending()`, `hide()`, `unhide()`, `approve()`, and `ignore()`.
 - `LocationsResource` (`client.locations`) with `search()` supporting query text and/or `(latitude, longitude)` coordinates backed by `ThreadsLocation`.
