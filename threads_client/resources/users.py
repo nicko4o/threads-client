@@ -41,12 +41,17 @@ class UsersResource(BaseResource):
     async def get_me(self, *, fields: Sequence[str] | None = None) -> ThreadsUser:
         return await self.get(user_id="me", fields=fields)
 
-    async def get_publishing_limit(self, user_id: str | None = None) -> PublishingLimit:
+    async def get_publishing_limit(
+        self,
+        user_id: str | None = None,
+        *,
+        fields: Sequence[str] | None = None,
+    ) -> PublishingLimit:
         token = self._require_access_token()
         target_uid = self._resolve_user_id(user_id)
         url = self._resolve_url(f"{target_uid}/threads_publishing_limit")
         params: QueryParamsMapping = {
-            "fields": self._format_fields(None, DEFAULT_PUBLISHING_LIMIT_FIELDS),
+            "fields": self._format_fields(fields, DEFAULT_PUBLISHING_LIMIT_FIELDS),
             "access_token": token,
         }
         payload = await self._transport.request_json(

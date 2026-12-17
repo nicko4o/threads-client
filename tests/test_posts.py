@@ -14,7 +14,16 @@ from threads_client.exceptions import (
     ThreadsTimeoutError,
     ThreadsValidationError,
 )
-from threads_client.models import CarouselMediaItem, PollAttachment, PostOptions, ThreadsPaging, ThreadsPost
+from threads_client.models import (
+    CarouselMediaItem,
+    GifAttachment,
+    PollAttachment,
+    PostOptions,
+    TextAttachment,
+    TextEntity,
+    ThreadsPaging,
+    ThreadsPost,
+)
 
 
 def _req_body(call_index: int = 0) -> str:
@@ -935,3 +944,197 @@ async def test_iter_posts_forwards_filters_and_fields(base_url: str, user_id: st
     assert params["since"] == "2026-01-01"
     assert params["until"] == "2026-12-31"
     assert params["fields"] == "id,text"
+
+
+@respx.mock
+async def test_repost_post(base_url: str, access_token: str) -> None:
+    respx.post(f"{base_url}/post_55/repost").respond(200, json={"id": "repost_99"})
+
+    async with ThreadsClient(access_token=access_token) as client:
+        repost_id = await client.posts.repost("post_55")
+        assert repost_id == "repost_99"
+        with pytest.raises(ThreadsValidationError, match="forbidden path characters"):
+            await client.posts.repost("../evil")
+
+
+@respx.mock
+async def test_list_and_iter_ghost_posts(base_url: str, user_id: str, access_token: str) -> None:
+    respx.get(f"{base_url}/{user_id}/ghost_posts").side_effect = [
+        httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "ghost_1",
+                        "text": "Ephemeral",
+                        "ghost_post_status": "ACTIVE",
+                        "ghost_post_expiration_timestamp": "2026-12-18T00:00:00+0000",
+                    }
+                ],
+                "paging": {"cursors": {"after": "cur_g1"}},
+            },
+        ),
+        httpx.Response(200, json={"data": [{"id": "ghost_2"}], "paging": {}}),
+    ]
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        ghosts = [p async for p in client.posts.iter_ghost_posts(limit=5)]
+
+    assert [g.id for g in ghosts] == ["ghost_1", "ghost_2"]
+    assert ghosts[0].ghost_post_status == "ACTIVE"
+    assert ghosts[0].ghost_post_expiration_timestamp == "2026-12-18T00:00:00+0000"
+    assert "ghost_post_status" in respx.calls[0].request.url.params["fields"]
+
+
+@respx.mock
+async def test_post_options_new_attachments_spoilers_and_ig_cross_share(
+    base_url: str, user_id: str, access_token: str
+) -> None:
+    respx.post(f"{base_url}/{user_id}/threads").respond(200, json={"id": "cnt_new_1"})
+
+    options = PostOptions(
+        text_entities=(TextEntity(offset=0, length=6),),
+        text_attachment=TextAttachment(
+            plaintext="Long-form body",
+            link_attachment_url="https://example.com/article",
+        ),
+        gif_attachment=GifAttachment(gif_id="abc123", provider="tenor"),
+        crossreshare_to_ig=True,
+        crossreshare_to_ig_dark_mode=True,
+    )
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        cid = await client.posts.create_container(text="Spoiler text", options=options)
+        assert cid == "cnt_new_1"
+
+    body = _req_body(0)
+    assert "text_entities=" in body
+    assert "SPOILER" in body
+    assert "text_attachment=" in body
+    assert "Long-form" in body
+    assert "gif_attachment=" in body
+    assert "TENOR" in body
+    assert "crossreshare_to_ig=true" in body
+    assert "crossreshare_to_ig_dark_mode=true" in body
+
+
+@respx.mock
+async def test_spoiler_media_on_image_and_carousel_item(
+    base_url: str, user_id: str, access_token: str, mocker: pytest_mock.MockerFixture
+) -> None:
+    mocker.patch("asyncio.sleep")
+    respx.post(f"{base_url}/{user_id}/threads").side_effect = [
+        httpx.Response(200, json={"id": "cnt_img_spoiler"}),
+        httpx.Response(200, json={"id": "cnt_ci_1"}),
+        httpx.Response(200, json={"id": "cnt_ci_2"}),
+        httpx.Response(200, json={"id": "cnt_parent"}),
+    ]
+    for cid in ("cnt_ci_1", "cnt_ci_2", "cnt_parent"):
+        respx.get(f"{base_url}/{cid}").respond(200, json={"status": "FINISHED"})
+    respx.post(f"{base_url}/{user_id}/threads_publish").respond(200, json={"id": "post_car_sp"})
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        await client.posts.create_container(
+            text="Img",
+            image_url="https://example.com/a.jpg",
+            options=PostOptions(is_spoiler_media=True),
+        )
+        await client.posts.create_carousel(
+            text="Carousel",
+            items=[
+                CarouselMediaItem(media_type="IMAGE", url="https://example.com/1.jpg", is_spoiler_media=True),
+                CarouselMediaItem(media_type="IMAGE", url="https://example.com/2.jpg"),
+            ],
+        )
+
+    assert "is_spoiler_media=true" in _req_body(0)
+    assert "is_spoiler_media=true" in _req_body(1)
+    assert "is_spoiler_media" not in _req_body(2)
+
+
+async def test_post_options_new_validation_rules(user_id: str, access_token: str) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="crossreshare_to_ig_dark_mode requires"):
+        PostOptions(crossreshare_to_ig_dark_mode=True)
+    with pytest.raises(ValidationError, match="cannot be combined with poll_attachment"):
+        PostOptions(
+            text_attachment=TextAttachment(plaintext="Body"),
+            poll_attachment=PollAttachment(option_a="A", option_b="B"),
+        )
+    with pytest.raises(ValidationError, match="at most 10 entities"):
+        PostOptions(text_entities=tuple(TextEntity(offset=i, length=1) for i in range(11)))
+    with pytest.raises(ValidationError, match="cannot be empty"):
+        PostOptions(text_entities=())
+    with pytest.raises(ValidationError):
+        TextEntity(offset=-1, length=2)
+    with pytest.raises(ValidationError):
+        TextEntity(offset=0, length=0)
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, reply_to_id="123")
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, enable_reply_approvals=True)
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, poll_attachment=PollAttachment(option_a="A", option_b="B"))
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, text_attachment=TextAttachment(plaintext="Body"))
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, gif_attachment=GifAttachment(gif_id="1", provider="TENOR"))
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, link_attachment="https://example.com")
+    with pytest.raises(ValidationError, match="cannot be used with is_ghost_post=True"):
+        PostOptions(is_ghost_post=True, is_spoiler_media=True)
+    with pytest.raises(ValidationError, match="plaintext cannot be empty"):
+        TextAttachment(plaintext="   ")
+    with pytest.raises(ValidationError, match="at most 10000"):
+        TextAttachment(plaintext="x" * 10001)
+    with pytest.raises(ValidationError, match="Invalid link_attachment_url"):
+        TextAttachment(plaintext="ok", link_attachment_url="ftp://bad.example.com")
+    with pytest.raises(ValidationError, match="gif_id cannot be empty"):
+        GifAttachment(gif_id=" ", provider="TENOR")
+    with pytest.raises(ValidationError, match="provider cannot be empty"):
+        GifAttachment(gif_id="123", provider=" ")
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        with pytest.raises(ThreadsValidationError, match="is_spoiler_media is only supported"):
+            await client.posts.create_container(text="Text", options=PostOptions(is_spoiler_media=True))
+        with pytest.raises(ThreadsValidationError, match="text_attachment is only supported for TEXT"):
+            await client.posts.create_container(
+                text="Img",
+                image_url="https://example.com/1.jpg",
+                options=PostOptions(text_attachment=TextAttachment(plaintext="Body")),
+            )
+        with pytest.raises(ThreadsValidationError, match="gif_attachment is only supported for TEXT"):
+            await client.posts.create_container(
+                text="Img",
+                image_url="https://example.com/1.jpg",
+                options=PostOptions(gif_attachment=GifAttachment(gif_id="1", provider="GIPHY")),
+            )
+
+
+def test_threads_post_extra_fields_and_refs() -> None:
+    post = ThreadsPost.model_validate(
+        {
+            "id": "p_1",
+            "quoted_post": {"id": "p_orig"},
+            "reposted_post": {"id": "p_rep"},
+            "has_replies": True,
+            "reply_audience": "EVERYONE",
+            "poll_attachment": {"option_a": "Yes", "option_b": "No", "total_votes": 42},
+            "gif_attachment": {"gif_id": "g_1", "provider": "TENOR"},
+            "text_attachment": {"plaintext": "Long body", "link_attachment_url": "https://example.com"},
+            "future_meta_field": "preserved",
+        }
+    )
+    assert post.quoted_post is not None
+    assert post.quoted_post.id == "p_orig"
+    assert post.reposted_post is not None
+    assert post.reposted_post.id == "p_rep"
+    assert post.has_replies is True
+    assert post.poll_attachment is not None
+    assert post.poll_attachment.total_votes == 42
+    assert post.gif_attachment is not None
+    assert post.gif_attachment.provider == "TENOR"
+    assert post.text_attachment is not None
+    assert post.text_attachment.plaintext == "Long body"
+    assert post.model_extra == {"future_meta_field": "preserved"}

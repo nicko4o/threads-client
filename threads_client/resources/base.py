@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 from urllib.parse import urljoin, urlsplit
 
+from pydantic import ValidationError
+
 from threads_client.config import DEFAULT_THREADS_API_HOST
-from threads_client.exceptions import ThreadsAuthenticationError, ThreadsValidationError
-from threads_client.transport import Transport
+from threads_client.exceptions import ThreadsAPIError, ThreadsAuthenticationError, ThreadsValidationError
+from threads_client.models import ThreadsPost, ThreadsPostPage
+from threads_client.transport import ParamPrimitive, Transport
 
 _FORBIDDEN_SEGMENT_CHARS: Final[frozenset[str]] = frozenset({"/", "\\", "?", "#", ":"})
 
@@ -82,3 +85,81 @@ class BaseResource:
     @property
     def _user_id(self) -> str:
         return self._context.user_id
+
+
+class PostPageResource(BaseResource):
+    """Base resource for paginated Threads post/reply edges."""
+
+    def _validate_cursors(self, *, after: str | None, before: str | None) -> None:
+        if after is not None and not after.strip():
+            raise ThreadsValidationError("after cursor cannot be empty or whitespace.")
+        if before is not None and not before.strip():
+            raise ThreadsValidationError("before cursor cannot be empty or whitespace.")
+        if after is not None and before is not None:
+            raise ThreadsValidationError("Cannot specify both after and before cursors.")
+
+    async def _fetch_post_page(
+        self,
+        path: str,
+        params: dict[str, ParamPrimitive],
+        *,
+        error_context: str,
+    ) -> ThreadsPostPage:
+        url = self._resolve_url(path)
+        payload = await self._transport.request_json(
+            "GET",
+            url,
+            params=params,
+            extra_secrets=self._get_extra_secrets(),
+        )
+        try:
+            return ThreadsPostPage.model_validate(payload)
+        except ValidationError as exc:
+            raise ThreadsAPIError(f"Invalid {error_context} response: {exc}") from exc
+
+    async def _list_user_edge(
+        self,
+        *,
+        edge: str,
+        default_fields: tuple[str, ...],
+        error_context: str,
+        user_id: str | None,
+        limit: int,
+        after: str | None,
+        before: str | None,
+        since: str | int | None,
+        until: str | int | None,
+        fields: Sequence[str] | None,
+    ) -> ThreadsPostPage:
+        self._validate_cursors(after=after, before=before)
+        token = self._require_access_token()
+        target_uid = self._resolve_user_id(user_id)
+        params: dict[str, ParamPrimitive] = {
+            "fields": self._format_fields(fields, default_fields),
+            "limit": limit,
+            "access_token": token,
+        }
+        for key, value in (("after", after), ("before", before), ("since", since), ("until", until)):
+            if value is not None:
+                params[key] = value
+        return await self._fetch_post_page(f"{target_uid}/{edge}", params, error_context=error_context)
+
+    async def _iter_post_pages(
+        self,
+        fetch_page: Callable[[str | None], Awaitable[ThreadsPostPage]],
+    ) -> AsyncIterator[ThreadsPost]:
+        after: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            page = await fetch_page(after)
+            if not page.data:
+                break
+            for item in page.data:
+                yield item
+            if not page.paging or not page.paging.cursors or not page.paging.cursors.after:
+                break
+            next_after = page.paging.cursors.after
+            if next_after in seen_cursors:
+                break
+            seen_cursors.add(next_after)
+            after = next_after

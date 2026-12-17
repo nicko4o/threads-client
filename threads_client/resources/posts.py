@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from threads_client.config import (
     DEFAULT_CAROUSEL_CONCURRENCY_LIMIT,
+    DEFAULT_GHOST_POST_FIELDS,
     DEFAULT_PAGE_SIZE,
     DEFAULT_POLL_DELAY_SECONDS,
     DEFAULT_POLL_MAX_ATTEMPTS,
@@ -39,11 +40,8 @@ from threads_client.models import (
     is_valid_media_url,
     sanitize_topic_tag,
 )
-from threads_client.resources.base import BaseResource
-from threads_client.transport import (
-    ParamPrimitive,
-    QueryParamsMapping,
-)
+from threads_client.resources.base import PostPageResource
+from threads_client.transport import QueryParamsMapping
 
 __all__ = ["PostsResource", "sanitize_topic_tag"]
 
@@ -73,14 +71,21 @@ def _validate_post_options(options: PostOptions | None, *, media_type: MediaType
     if options is None:
         return
     if media_type != "TEXT":
-        if options.poll_attachment is not None:
-            raise ThreadsValidationError("poll_attachment is only supported for TEXT posts.")
-        if options.link_attachment is not None:
-            raise ThreadsValidationError("link_attachment is only supported for TEXT posts.")
-        if options.is_ghost_post:
-            raise ThreadsValidationError("is_ghost_post is only supported for TEXT posts.")
-    if media_type == "TEXT" and options.alt_text is not None:
-        raise ThreadsValidationError("alt_text is only supported for IMAGE or VIDEO posts.")
+        text_only_checks: tuple[tuple[str, bool], ...] = (
+            ("poll_attachment", options.poll_attachment is not None),
+            ("link_attachment", options.link_attachment is not None),
+            ("text_attachment", options.text_attachment is not None),
+            ("gif_attachment", options.gif_attachment is not None),
+            ("is_ghost_post", options.is_ghost_post),
+        )
+        for field_name, is_set in text_only_checks:
+            if is_set:
+                raise ThreadsValidationError(f"{field_name} is only supported for TEXT posts.")
+    if media_type == "TEXT":
+        if options.alt_text is not None:
+            raise ThreadsValidationError("alt_text is only supported for IMAGE or VIDEO posts.")
+        if options.is_spoiler_media:
+            raise ThreadsValidationError("is_spoiler_media is only supported for IMAGE, VIDEO, or CAROUSEL posts.")
     if media_type == "CAROUSEL" and options.alt_text is not None:
         raise ThreadsValidationError("alt_text on carousel posts must be set on individual CarouselMediaItem items.")
 
@@ -90,7 +95,7 @@ def _validate_item_alt_text(alt_text: str | None) -> None:
         raise ThreadsValidationError(f"alt_text must be at most {MAX_ALT_TEXT_LENGTH} characters.")
 
 
-class PostsResource(BaseResource):
+class PostsResource(PostPageResource):
     """Resource managing Threads posts publishing, lifecycle polling, and retrieval."""
 
     async def create(
@@ -148,6 +153,7 @@ class PostsResource(BaseResource):
                     image_url=img,
                     video_url=vid,
                     alt_text=item.alt_text,
+                    is_spoiler_media=item.is_spoiler_media,
                 )
 
         async def _poll_item(container_id: str) -> ContainerStatus:
@@ -207,6 +213,7 @@ class PostsResource(BaseResource):
         image_url: str | None = None,
         video_url: str | None = None,
         alt_text: str | None = None,
+        is_spoiler_media: bool = False,
     ) -> str:
         _validate_item_alt_text(alt_text)
         user_id = self._validate_path_segment(self._user_id, "user_id")
@@ -221,6 +228,8 @@ class PostsResource(BaseResource):
             raise ThreadsValidationError(f"Invalid media payload for {media_type}")
         if alt_text is not None:
             data["alt_text"] = alt_text
+        if is_spoiler_media:
+            data["is_spoiler_media"] = "true"
 
         return await self._post_for_id(f"{user_id}/threads", data, error_context="item container ID")
 
@@ -367,6 +376,10 @@ class PostsResource(BaseResource):
         )
         return bool(data.get("success", False))
 
+    async def repost(self, post_id: str) -> str:
+        safe_post_id = self._validate_path_segment(post_id, "post_id")
+        return await self._post_for_id(f"{safe_post_id}/repost", {}, error_context="repost ID")
+
     async def list(
         self,
         *,
@@ -378,34 +391,18 @@ class PostsResource(BaseResource):
         until: str | int | None = None,
         fields: Sequence[str] | None = None,
     ) -> ThreadsPostPage:
-        if after is not None and not after.strip():
-            raise ThreadsValidationError("after cursor cannot be empty or whitespace.")
-        if before is not None and not before.strip():
-            raise ThreadsValidationError("before cursor cannot be empty or whitespace.")
-        if after is not None and before is not None:
-            raise ThreadsValidationError("Cannot specify both after and before cursors.")
-        token = self._require_access_token()
-        target_uid = self._resolve_user_id(user_id)
-        url = self._resolve_url(f"{target_uid}/threads")
-        params_dict: dict[str, ParamPrimitive] = {
-            "fields": self._format_fields(fields, DEFAULT_POST_FIELDS),
-            "limit": limit,
-            "access_token": token,
-        }
-        for key, value in (("after", after), ("before", before), ("since", since), ("until", until)):
-            if value is not None:
-                params_dict[key] = value
-
-        payload = await self._transport.request_json(
-            "GET",
-            url,
-            params=params_dict,
-            extra_secrets=self._get_extra_secrets(),
+        return await self._list_user_edge(
+            edge="threads",
+            default_fields=DEFAULT_POST_FIELDS,
+            error_context="posts page",
+            user_id=user_id,
+            limit=limit,
+            after=after,
+            before=before,
+            since=since,
+            until=until,
+            fields=fields,
         )
-        try:
-            return ThreadsPostPage.model_validate(payload)
-        except ValidationError as exc:
-            raise ThreadsAPIError(f"Invalid posts page response: {exc}") from exc
 
     async def iter_posts(
         self,
@@ -416,28 +413,62 @@ class PostsResource(BaseResource):
         until: str | int | None = None,
         fields: Sequence[str] | None = None,
     ) -> AsyncIterator[ThreadsPost]:
-        after: str | None = None
-        seen_cursors: set[str] = set()
-        while True:
-            page = await self.list(
+        async for post in self._iter_post_pages(
+            lambda cursor: self.list(
                 user_id=user_id,
                 limit=limit,
-                after=after,
+                after=cursor,
                 since=since,
                 until=until,
                 fields=fields,
             )
-            if not page.data:
-                break
-            for post in page.data:
-                yield post
-            if not page.paging or not page.paging.cursors or not page.paging.cursors.after:
-                break
-            next_after = page.paging.cursors.after
-            if next_after in seen_cursors:
-                break
-            seen_cursors.add(next_after)
-            after = next_after
+        ):
+            yield post
+
+    async def list_ghost_posts(
+        self,
+        *,
+        user_id: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+        after: str | None = None,
+        before: str | None = None,
+        since: str | int | None = None,
+        until: str | int | None = None,
+        fields: Sequence[str] | None = None,
+    ) -> ThreadsPostPage:
+        return await self._list_user_edge(
+            edge="ghost_posts",
+            default_fields=DEFAULT_GHOST_POST_FIELDS,
+            error_context="ghost posts page",
+            user_id=user_id,
+            limit=limit,
+            after=after,
+            before=before,
+            since=since,
+            until=until,
+            fields=fields,
+        )
+
+    async def iter_ghost_posts(
+        self,
+        *,
+        user_id: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+        since: str | int | None = None,
+        until: str | int | None = None,
+        fields: Sequence[str] | None = None,
+    ) -> AsyncIterator[ThreadsPost]:
+        async for post in self._iter_post_pages(
+            lambda cursor: self.list_ghost_posts(
+                user_id=user_id,
+                limit=limit,
+                after=cursor,
+                since=since,
+                until=until,
+                fields=fields,
+            )
+        ):
+            yield post
 
     async def _post_for_id(
         self,
