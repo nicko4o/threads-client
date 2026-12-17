@@ -470,6 +470,51 @@ class PostsResource(PostPageResource):
         ):
             yield post
 
+    async def list_mentions(
+        self,
+        *,
+        user_id: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+        after: str | None = None,
+        before: str | None = None,
+        since: str | int | None = None,
+        until: str | int | None = None,
+        fields: Sequence[str] | None = None,
+    ) -> ThreadsPostPage:
+        return await self._list_user_edge(
+            edge="mentions",
+            default_fields=DEFAULT_POST_FIELDS,
+            error_context="mentions page",
+            user_id=user_id,
+            limit=limit,
+            after=after,
+            before=before,
+            since=since,
+            until=until,
+            fields=fields,
+        )
+
+    async def iter_mentions(
+        self,
+        *,
+        user_id: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+        since: str | int | None = None,
+        until: str | int | None = None,
+        fields: Sequence[str] | None = None,
+    ) -> AsyncIterator[ThreadsPost]:
+        async for post in self._iter_post_pages(
+            lambda cursor: self.list_mentions(
+                user_id=user_id,
+                limit=limit,
+                after=cursor,
+                since=since,
+                until=until,
+                fields=fields,
+            )
+        ):
+            yield post
+
     async def _post_for_id(
         self,
         path: str,

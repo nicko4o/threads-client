@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `InsightsResource` (`client.insights`) with `get_media()` (`GET /{media_id}/insights`) and `get_user()` (`GET /{user_id}/threads_insights`) backed by `InsightMetric`, `InsightValue`, `InsightTotalValue`, `InsightBreakdown`, `InsightBreakdownResult`, and `DemographicsBreakdown`.
+- `PostsResource.list_mentions()` and `PostsResource.iter_mentions()` (`GET /{user_id}/mentions`).
+- OAuth and token inspection helpers on `TokensResource` (`client.tokens`): `build_authorization_url()`, `exchange_code()` (`POST /oauth/access_token`, returning `ShortLivedTokenInfo`), and `debug()` (`GET /debug_token`, returning `TokenDebugInfo`).
+- Redaction support for `code` and `input_token` in `SENSITIVE_PARAM_KEYS`.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added

@@ -12,6 +12,7 @@ from threads_client.config import (
 )
 from threads_client.resources import (
     ClientContext,
+    InsightsResource,
     LocationsResource,
     PostsResource,
     RepliesResource,
@@ -51,6 +52,10 @@ class ThreadsClient:
             context=self._context,
         )
         self.replies = RepliesResource(
+            transport=self._transport,
+            context=self._context,
+        )
+        self.insights = InsightsResource(
             transport=self._transport,
             context=self._context,
         )

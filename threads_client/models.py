@@ -20,6 +20,7 @@ MediaType = Literal["TEXT", "IMAGE", "VIDEO", "CAROUSEL"]
 CarouselItemMediaType = Literal["IMAGE", "VIDEO"]
 ContainerStatusState = Literal["EXPIRED", "ERROR", "FINISHED", "IN_PROGRESS", "PUBLISHED"]
 ApprovalStatus = Literal["pending", "ignored"]
+DemographicsBreakdown = Literal["country", "city", "age", "gender"]
 TextEntityType = Literal["SPOILER"]
 ReplyControl = Literal[
     "everyone",
@@ -474,3 +475,112 @@ class TokenInfo(BaseModel):
     access_token: str = Field(description="OAuth access token", repr=False)
     token_type: str = Field(default="bearer", description="Token type, usually bearer")
     expires_in: int | None = Field(default=None, description="Expiration in seconds")
+
+
+def _coerce_id_str(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError("Identifier must be a string or integer, not bool.")
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Identifier cannot be empty or whitespace.")
+        return stripped
+    return value
+
+
+class ShortLivedTokenInfo(BaseModel):
+    """Short-lived OAuth token returned by POST /oauth/access_token."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    access_token: str = Field(description="Short-lived OAuth access token", repr=False)
+    user_id: str = Field(description="Threads user ID associated with the token")
+
+    @field_validator("user_id", mode="before")
+    @classmethod
+    def _normalize_user_id(cls, value: object) -> object:
+        return _coerce_id_str(value)
+
+
+class TokenDebugGranularScope(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    scope: str
+    target_ids: list[str] | None = None
+
+
+class TokenDebugInfo(BaseModel):
+    """Metadata returned by GET /debug_token."""
+
+    model_config = ConfigDict(extra="allow")
+
+    app_id: str | None = None
+    type: str | None = None
+    application: str | None = None
+    data_access_expires_at: int | None = None
+    expires_at: int | None = None
+    is_valid: bool
+    issued_at: int | None = None
+    scopes: list[str] = Field(default_factory=list)
+    granular_scopes: list[TokenDebugGranularScope] | None = None
+    user_id: str | None = None
+
+    @field_validator("app_id", "user_id", mode="before")
+    @classmethod
+    def _normalize_optional_id(cls, value: object) -> object:
+        if value is None:
+            return None
+        return _coerce_id_str(value)
+
+
+class InsightValue(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    value: int | float
+    end_time: str | None = None
+
+
+class InsightBreakdownResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    dimension_values: list[str] = Field(default_factory=list)
+    value: int | float
+
+
+class InsightBreakdown(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    dimension_keys: list[str] = Field(default_factory=list)
+    results: list[InsightBreakdownResult] = Field(default_factory=list)
+
+
+class InsightTotalValue(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    value: int | float | None = None
+    breakdowns: list[InsightBreakdown] | None = None
+
+
+class InsightMetric(BaseModel):
+    """Single metric entry returned by Threads media or user insights endpoints."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    period: str | None = None
+    title: str | None = None
+    description: str | None = None
+    id: str | None = None
+    values: list[InsightValue] | None = None
+    total_value: InsightTotalValue | None = None
+
+    @property
+    def value(self) -> int | float | None:
+        """Return total_value.value when present, otherwise the latest values entry."""
+        if self.total_value is not None and self.total_value.value is not None:
+            return self.total_value.value
+        if self.values:
+            return self.values[-1].value
+        return None

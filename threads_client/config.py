@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Final
 
 DEFAULT_THREADS_API_HOST: Final[str] = "https://graph.threads.net/v1.0"
+DEFAULT_THREADS_AUTH_URL: Final[str] = "https://threads.net/oauth/authorize"
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 15.0
 DEFAULT_CONNECT_TIMEOUT_SECONDS: Final[float] = 10.0
 DEFAULT_CAROUSEL_CONCURRENCY_LIMIT: Final[int] = 3
@@ -115,11 +116,29 @@ DEFAULT_LOCATION_FIELDS: Final[tuple[str, ...]] = (
     "longitude",
     "postal_code",
 )
+DEFAULT_MEDIA_INSIGHT_METRICS: Final[tuple[str, ...]] = (
+    "views",
+    "likes",
+    "replies",
+    "reposts",
+    "quotes",
+    "shares",
+)
+DEFAULT_USER_INSIGHT_METRICS: Final[tuple[str, ...]] = (
+    "views",
+    "likes",
+    "replies",
+    "reposts",
+    "quotes",
+    "followers_count",
+)
+FOLLOWER_DEMOGRAPHICS_METRIC: Final[str] = "follower_demographics"
 
 VALID_CONTAINER_STATUS_STATES: Final[frozenset[str]] = frozenset(
     {"EXPIRED", "ERROR", "FINISHED", "IN_PROGRESS", "PUBLISHED"}
 )
 VALID_APPROVAL_STATUSES: Final[frozenset[str]] = frozenset({"pending", "ignored"})
+VALID_DEMOGRAPHICS_BREAKDOWNS: Final[frozenset[str]] = frozenset({"country", "city", "age", "gender"})
 VALID_MEDIA_URL_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 
 RATE_LIMIT_CODES: Final[tuple[int, ...]] = (4, 17, 32, 341, 613)
@@ -130,7 +149,7 @@ TRANSIENT_MEDIA_SUBCODES: Final[tuple[int, ...]] = (
 )
 
 SENSITIVE_PARAM_KEYS: Final[frozenset[str]] = frozenset(
-    {"access_token", "client_secret", "refresh_token", "short_token", "token"}
+    {"access_token", "client_secret", "code", "input_token", "refresh_token", "short_token", "token"}
 )
 ENV_FILE_PERMISSIONS: Final[int] = 0o600
 ENV_VAR_ACCESS_TOKEN: Final[str] = "THREADS_ACCESS_TOKEN"  # noqa: S105

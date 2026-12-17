@@ -1138,3 +1138,33 @@ def test_threads_post_extra_fields_and_refs() -> None:
     assert post.text_attachment is not None
     assert post.text_attachment.plaintext == "Long body"
     assert post.model_extra == {"future_meta_field": "preserved"}
+
+
+@respx.mock
+async def test_list_and_iter_mentions(base_url: str, user_id: str, access_token: str) -> None:
+    route = respx.get(f"{base_url}/{user_id}/mentions")
+    route.side_effect = [
+        httpx.Response(
+            200,
+            json={
+                "data": [{"id": "m_1", "text": "Hey @nick!"}],
+                "paging": {"cursors": {"after": "CUR_M_1"}},
+            },
+        ),
+        httpx.Response(
+            200,
+            json={
+                "data": [{"id": "m_2", "text": "Another mention @nick"}],
+                "paging": {},
+            },
+        ),
+    ]
+
+    async with ThreadsClient(user_id=user_id, access_token=access_token) as client:
+        mentions = [m async for m in client.posts.iter_mentions(since=1700000000, limit=10)]
+
+    assert [m.id for m in mentions] == ["m_1", "m_2"]
+    assert mentions[0].text == "Hey @nick!"
+    assert route.calls[0].request.url.params["since"] == "1700000000"
+    assert route.calls[0].request.url.params["limit"] == "10"
+    assert route.calls[1].request.url.params["after"] == "CUR_M_1"
